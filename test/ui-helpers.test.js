@@ -7,6 +7,8 @@ import {
   createStatusOrdering,
   applyStatusIfUnchanged,
   formatLobbyPlayerCount,
+  hostedLobbyCountdownPresentation,
+  serverClockOffset,
   formatRaidRating,
   formatTrainerCode,
   isActiveRaidRequestCurrent,
@@ -19,6 +21,29 @@ import {
   queueSelectionFromBosses,
   workflowStatusPresentation
 } from '../public/ui-helpers.js';
+
+test('hosted lobby countdown uses an authoritative deadline and stops at zero', () => {
+  const endsAt = '2026-11-27T12:35:14.000Z';
+  assert.deepEqual(hostedLobbyCountdownPresentation(endsAt, Date.parse('2026-11-27T12:30:15.000Z')), {
+    secondsRemaining: 299,
+    text: '04:59',
+    expired: false
+  });
+  assert.deepEqual(hostedLobbyCountdownPresentation(endsAt, Date.parse(endsAt)), {
+    secondsRemaining: 0,
+    text: '00:00',
+    expired: true
+  });
+  assert.equal(hostedLobbyCountdownPresentation('invalid', 0), null);
+});
+
+test('hosted lobby countdown uses server clock offset instead of the browser clock', () => {
+  const clientNow = Date.parse('2026-11-27T12:35:15.000Z');
+  const offset = serverClockOffset('2026-11-27T12:30:15.000Z', clientNow);
+  assert.equal(offset, -300_000);
+  assert.equal(hostedLobbyCountdownPresentation('2026-11-27T12:35:14.000Z', clientNow + offset).text, '04:59');
+  assert.equal(serverClockOffset('invalid', clientNow), null);
+});
 
 test('status ordering rejects reads older than a hosted-lobby mutation', () => {
   const ordering = createStatusOrdering();

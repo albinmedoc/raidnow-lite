@@ -119,9 +119,13 @@ function normalizeHostedLobbyInput(input, bosses, nowMs) {
   const profileErrors = validateProfile(profile);
   if (Object.keys(profileErrors).length) throw new HttpError(400, 'Complete your profile first.');
   const timeRemaining = String(input.timeRemaining ?? '');
+  const boss = bosses.find((entry) => entry?.pokemon === String(input.pokemonId ?? ''));
+  const remainingSeconds = HOST_TIME_REMAINING_SECONDS.get(timeRemaining);
   const value = {
     startDate: hostedStartDate(timeRemaining, nowMs),
+    endsAt: Number.isFinite(remainingSeconds) ? new Date(nowMs + remainingSeconds * 1_000).toISOString() : '',
     pokemonId: String(input.pokemonId ?? ''),
+    pokemonName: String(boss?.displayName || input.pokemonId || '').slice(0, 256),
     currentWeather: String(input.currentWeather ?? ''),
     gymColor: String(input.gymColor ?? ''),
     passType: String(input.passType ?? ''),
@@ -175,6 +179,7 @@ export function createApp({ adapter, store, sessionManager = null, pushNotifier 
   });
   const defaultHostedLobby = sessionManager ? null : new HostedLobbyController({
     adapter,
+    now,
     persist: (snapshot) => store.update({ hostedLobby: snapshot })
   });
   const defaultClients = new Set();

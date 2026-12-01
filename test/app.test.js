@@ -266,7 +266,10 @@ test('creates and manages one durable hosted lobby using only the session-owned 
     assert.equal(createdResponse.status, 201);
     const created = await createdResponse.json();
     assert.equal(created.state, 'active');
+    assert.equal(created.serverNow, '2026-11-27T12:30:15.000Z');
     assert.equal(created.raidId, 'raid-9');
+    assert.equal(created.summary.pokemonName, 'Pikachu');
+    assert.equal(created.summary.endsAt, '2026-11-27T12:35:14.000Z');
     assert.equal(calls[0][1].startDate, '2026/11/27 20:50:14');
     assert.equal(JSON.stringify(app.readStore()).includes(createInput.profile.trainerCode), false);
 
@@ -295,7 +298,9 @@ test('creates and manages one durable hosted lobby using only the session-owned 
       body: JSON.stringify({ ...createInput, timeRemaining: 'at-least-five' })
     });
     assert.equal(recreated.status, 201);
+    const recreatedStatus = await recreated.json();
     assert.equal(calls.filter((call) => call[0] === 'create')[1][1].startDate, '2026/11/27 20:50:15');
+    assert.equal(recreatedStatus.summary.endsAt, '2026-11-27T12:35:15.000Z');
     assert.equal((await fetch(`${app.baseUrl}/api/hosted-lobby/close`, { method: 'POST' })).status, 200);
 
     assert.deepEqual(calls.map((call) => call[0]), ['create', 'status', 'status', 'kick', 'start', 'close', 'create', 'close']);

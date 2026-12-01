@@ -93,7 +93,7 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
     'hostLobbyPanel', 'openHostLobby', 'hostLobbyDialog', 'hostLobbyForm', 'hostPokemon', 'hostPokemonGrid',
     'hostCurrentWeather', 'hostWeatherGrid', 'hostRaidTimeRemaining', 'hostGymColor', 'hostPassType', 'hostMaxUsers', 'hostGuestLevel',
     'hostGuestRating', 'hostWeatherBoosted', 'hostLobbyPlayers', 'startHostedRaid',
-    'closeHostedLobby', 'abandonHostedLobby'
+    'closeHostedLobby', 'abandonHostedLobby', 'hostLobbyCountdown'
   ]) assert.match(html, new RegExp(`id="${id}"`));
   for (const value of ['neutral', 'valor', 'mystic', 'instinct', 'remote', 'local', 'unknown', 'cloudy', 'all']) {
     assert.match(html, new RegExp(`value="${value}"`));
@@ -126,6 +126,9 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.match(source, /hostedLobbyOrdering\.finishMutation\(mutationRevision, status, renderHostedLobby\)/);
   assert.match(source, /const current = hostedLobbyOrdering\.finishMutation\(mutationRevision\)/);
   assert.match(source, /if \(!current\) return \{ stale: true \}/);
+  assert.match(source, /status\.summary\?\.pokemonName/);
+  assert.match(source, /hostedLobbyCountdownPresentation\(state\.hostedLobby\?\.summary\?\.endsAt/);
+  assert.match(source, /setInterval\(renderHostedLobbyCountdown, 1_000\)/);
   assert.match(css, /\.host-lobby-dialog-card\{[^}]*overflow-y:auto/);
   assert.match(css, /\.host-player-name\{[^}]*overflow-wrap:anywhere/);
   assert.match(css, /\.host-player-row\{[^}]*min-width:0/);
@@ -138,8 +141,8 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v26/);
-  assert.doesNotMatch(source, /raidnow-shell-v25/);
+  assert.match(source, /raidnow-shell-v27/);
+  assert.doesNotMatch(source, /raidnow-shell-v26/);
   assert.match(source, /const SHELL_ASSETS = \[/);
   assert.match(source, /request\.method !== 'GET'/);
   assert.match(source, /url\.origin !== self\.location\.origin/);
