@@ -11,6 +11,7 @@ function initialSnapshot() {
     started: false,
     operation: null,
     uncertain: null,
+    closeRetryBlocked: false,
     lastError: null,
     opSequence: 0
   };
@@ -30,7 +31,9 @@ function boundedId(value) {
 function safeSummary(input = {}) {
   return {
     pokemonId: String(input.pokemonId ?? '').slice(0, 256),
+    pokemonName: String(input.pokemonName ?? '').slice(0, 256),
     startDate: String(input.startDate ?? '').slice(0, 64),
+    endsAt: String(input.endsAt ?? '').slice(0, 64),
     maxUsers: Number(input.maxUsers) || 0,
     currentWeather: String(input.currentWeather ?? '').slice(0, 32),
     gymColor: String(input.gymColor ?? '').slice(0, 32),
@@ -48,6 +51,7 @@ function normalizeSnapshot(saved) {
   };
   snapshot.started = saved.started === true || saved.started === 'unknown' ? saved.started : false;
   snapshot.opSequence = Number.isSafeInteger(saved.opSequence) && saved.opSequence >= 0 ? saved.opSequence : 0;
+  snapshot.closeRetryBlocked = saved.closeRetryBlocked === true;
   if (saved.uncertain && OPERATION_KINDS.has(saved.uncertain.kind)) {
     snapshot.uncertain = {
       kind: saved.uncertain.kind,
@@ -55,6 +59,7 @@ function normalizeSnapshot(saved) {
       guestId: boundedId(saved.uncertain.guestId) ? saved.uncertain.guestId : null,
       recordedAt: typeof saved.uncertain.recordedAt === 'string' ? saved.uncertain.recordedAt : new Date(0).toISOString()
     };
+    if (saved.uncertain.kind === 'close') snapshot.closeRetryBlocked = true;
   }
   snapshot.lastError = typeof saved.lastError === 'string' ? saved.lastError.slice(0, 512) : null;
   if (saved.operation && OPERATION_KINDS.has(saved.operation.kind)) {
@@ -67,6 +72,7 @@ function normalizeSnapshot(saved) {
     snapshot.lastError = 'En tidigare lobbyåtgärd avbröts innan resultatet kunde bekräftas.';
     if (saved.operation.kind === 'create') snapshot.lobby.state = 'unknown';
     if (saved.operation.kind === 'start') snapshot.started = 'unknown';
+    if (saved.operation.kind === 'close') snapshot.closeRetryBlocked = true;
   }
   return snapshot;
 }
@@ -89,17 +95,27 @@ export class HostedLobbyController {
   #snapshot = initialSnapshot();
   #queue = Promise.resolve();
   #details = null;
+  #now;
+  #setTimeout;
+  #clearTimeout;
+  #expiryTimer = null;
+  #stopped = false;
 
-  constructor({ adapter, persist } = {}) {
+  constructor({ adapter, persist, now = Date.now, setTimeout: schedule = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout } = {}) {
     if (!adapter || typeof persist !== 'function') throw new TypeError('Hosted lobby dependencies are required.');
+    if (typeof now !== 'function' || typeof schedule !== 'function' || typeof cancel !== 'function') throw new TypeError('Hosted lobby clock dependencies are required.');
     this.#adapter = adapter;
     this.#persist = persist;
+    this.#now = now;
+    this.#setTimeout = schedule;
+    this.#clearTimeout = cancel;
   }
 
   async restore(saved) {
     this.#snapshot = normalizeSnapshot(saved);
     this.#snapshot.operation = null;
     await this.#persist(this.#snapshot);
+    this.#scheduleExpiry();
     return this.status();
   }
 
@@ -116,6 +132,7 @@ export class HostedLobbyController {
     const canKick = active && snapshot.started !== true && !busy && !uncertainKind;
     return {
       state: snapshot.lobby.state,
+      serverNow: new Date(this.#now()).toISOString(),
       raidId: snapshot.lobby.raidId,
       summary: snapshot.lobby.summary ? structuredClone(snapshot.lobby.summary) : null,
       started: snapshot.started,
@@ -147,6 +164,7 @@ export class HostedLobbyController {
       }
       this.#details = structuredClone(details);
       if (details.raidDeleted === true) {
+        this.#cancelExpiry();
         this.#snapshot = initialSnapshot();
         this.#details = null;
         await this.#persist(this.#snapshot);
@@ -164,6 +182,7 @@ export class HostedLobbyController {
       }
       if (this.#snapshot.lobby.state === 'unknown' && raidId) this.#snapshot.lobby.state = 'active';
       await this.#persist(this.#snapshot);
+      this.#scheduleExpiry();
       return this.status();
     });
   }
@@ -182,6 +201,7 @@ export class HostedLobbyController {
         this.#snapshot.uncertain = null;
         this.#snapshot.lastError = null;
         await this.#persist(this.#snapshot);
+        this.#scheduleExpiry();
         return this.status();
       }
       return this.#handleFailure(operation, outcome);
@@ -231,14 +251,17 @@ export class HostedLobbyController {
     });
   }
 
-  close() {
+  close({ automatic = false } = {}) {
     return this.#enqueue(async () => {
+      if (automatic && this.#stopped) return this.status();
       const raidId = this.#requireActive('close', { allowUncertain: true });
       if (this.#snapshot.uncertain?.kind === 'close') throw lifecycleError(409, 'Stängningen har redan ett osäkert resultat.');
       if (typeof this.#adapter.closeHostedLobby !== 'function') throw lifecycleError(501, 'Lobby close is unavailable in this mode.', 'HOSTED_LOBBY_UNAVAILABLE');
+      if (!automatic) this.#snapshot.closeRetryBlocked = false;
       const operation = await this.#begin('close', { raidId });
       const outcome = await this.#settle(operation, () => this.#adapter.closeHostedLobby(raidId));
       if (outcome.ok) {
+        this.#cancelExpiry();
         this.#snapshot = initialSnapshot();
         this.#details = null;
         await this.#persist(this.#snapshot);
@@ -251,6 +274,7 @@ export class HostedLobbyController {
   abandon() {
     return this.#enqueue(async () => {
       if (!this.status().canAbandon) throw lifecycleError(409, 'Det finns ingen osäker lobby att glömma lokalt.');
+      this.#cancelExpiry();
       this.#snapshot = initialSnapshot();
       this.#details = null;
       await this.#persist(this.#snapshot);
@@ -267,12 +291,18 @@ export class HostedLobbyController {
   }
 
   async #begin(kind, { raidId = null, guestId = null, summary = null } = {}) {
+    const previous = structuredClone(this.#snapshot);
     const opId = this.#snapshot.opSequence + 1;
     this.#snapshot.opSequence = opId;
     if (kind === 'create') this.#snapshot.lobby = { state: 'creating', raidId: null, summary };
     this.#snapshot.operation = { opId, kind, raidId, guestId, startedAt: new Date().toISOString() };
     this.#snapshot.lastError = null;
-    await this.#persist(this.#snapshot);
+    try {
+      await this.#persist(this.#snapshot);
+    } catch (error) {
+      this.#snapshot = previous;
+      throw error;
+    }
     return { ...this.#snapshot.operation, input: {} };
   }
 
@@ -307,6 +337,7 @@ export class HostedLobbyController {
   async #handleFailure(operation, outcome) {
     this.#snapshot.operation = null;
     this.#snapshot.lastError = outcome.message;
+    if (operation.kind === 'close') this.#snapshot.closeRetryBlocked = true;
     if (outcome.certainty === 'unknown') {
       this.#snapshot.uncertain = {
         kind: operation.kind,
@@ -323,6 +354,44 @@ export class HostedLobbyController {
     await this.#persist(this.#snapshot);
     const status = outcome.code === 'WRITES_DISABLED' ? 501 : 409;
     throw lifecycleError(status, outcome.message, outcome.code ?? 'HOSTED_LOBBY_REJECTED');
+  }
+
+  #scheduleExpiry(minimumDelay = 0) {
+    this.#cancelExpiry();
+    if (this.#stopped || this.#snapshot.lobby.state !== 'active' || this.#snapshot.operation || this.#snapshot.uncertain || this.#snapshot.closeRetryBlocked) return;
+    const deadline = Date.parse(this.#snapshot.lobby.summary?.endsAt ?? '');
+    if (!Number.isFinite(deadline)) return;
+    const delay = Math.min(2_147_483_647, Math.max(minimumDelay, deadline - this.#now()));
+    this.#expiryTimer = this.#setTimeout(() => {
+      this.#expiryTimer = null;
+      this.#expire().catch(() => {
+        if (typeof this.#adapter.closeHostedLobby === 'function') this.#scheduleExpiry(1_000);
+      });
+    }, delay);
+    this.#expiryTimer?.unref?.();
+  }
+
+  #cancelExpiry() {
+    if (this.#expiryTimer === null) return;
+    this.#clearTimeout(this.#expiryTimer);
+    this.#expiryTimer = null;
+  }
+
+  async #expire() {
+    if (this.#stopped || this.#snapshot.lobby.state !== 'active') return;
+    const deadline = Date.parse(this.#snapshot.lobby.summary?.endsAt ?? '');
+    if (!Number.isFinite(deadline)) return;
+    if (deadline > this.#now()) {
+      this.#scheduleExpiry();
+      return;
+    }
+    await this.close({ automatic: true });
+  }
+
+  shutdown() {
+    this.#stopped = true;
+    this.#cancelExpiry();
+    return this.#queue;
   }
 
   #enqueue(operation) {

@@ -59,6 +59,24 @@ export function formatLobbyPlayerCount(count, maximum) {
   return Number.isInteger(max) && max > 0 ? `${currentText}/${max}` : currentText;
 }
 
+export function serverClockOffset(serverNow, clientNow = Date.now()) {
+  const serverMs = Date.parse(String(serverNow || ''));
+  return Number.isFinite(serverMs) && Number.isFinite(clientNow) ? serverMs - clientNow : null;
+}
+
+export function hostedLobbyCountdownPresentation(endsAt, nowMs = Date.now()) {
+  const deadline = Date.parse(String(endsAt || ''));
+  if (!Number.isFinite(deadline) || !Number.isFinite(nowMs)) return null;
+  const secondsRemaining = Math.max(0, Math.ceil((deadline - nowMs) / 1_000));
+  const minutes = Math.floor(secondsRemaining / 60);
+  const seconds = secondsRemaining % 60;
+  return {
+    secondsRemaining,
+    text: `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`,
+    expired: secondsRemaining === 0
+  };
+}
+
 export function rankLabel(rank) {
   return ({ '4': 'Mega', '10': 'Dynamax', '11': 'Gigantamax' })[String(rank)] || `Tier ${rank || '?'}`;
 }

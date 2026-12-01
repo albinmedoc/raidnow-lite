@@ -1,5 +1,5 @@
 import { clearLocalProfile, loadLocalProfile, saveLocalProfile } from './profile-storage.js';
-import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
+import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
 import { createTrainerCodeQrController, isValidTrainerCode } from './trainer-code-qr.js';
 import {
   catalogForWorkerView,
@@ -21,6 +21,8 @@ const state = {
   autoJoin: null,
   hostedLobby: null,
   hostedLobbyTimer: null,
+  hostedLobbyCountdownTimer: null,
+  hostedLobbyClockOffsetMs: 0,
   hostedLobbyRefreshInFlight: false,
   activeRaidId: null,
   activeRaidTimer: null,
@@ -317,17 +319,31 @@ function bindHostedChoiceGroup(container, input, dataName) {
   });
 }
 
+function renderHostedLobbyCountdown() {
+  const element = $('#hostLobbyCountdown');
+  const countdown = hostedLobbyCountdownPresentation(state.hostedLobby?.summary?.endsAt, Date.now() + state.hostedLobbyClockOffsetMs);
+  const visible = state.hostedLobby?.state === 'active' && countdown;
+  element.classList.toggle('hidden', !visible);
+  if (!visible) return;
+  const value = document.createElement('strong');
+  value.textContent = countdown.text;
+  element.replaceChildren(document.createTextNode(countdown.expired ? 'Tiden är slut · lobbyn avslutas ' : 'Raiden slutar om '), value);
+}
+
 function renderHostedLobby(status) {
   const wasLocked = Boolean(state.hostedLobby && state.hostedLobby.state !== 'none');
+  const offset = serverClockOffset(status.serverNow, Date.now());
+  if (offset !== null) state.hostedLobbyClockOffsetMs = offset;
   state.hostedLobby = status;
   const active = status.state === 'active';
   const pending = status.state === 'creating';
   const unknown = status.state === 'unknown' || Boolean(status.uncertainOperation);
-  $('#hostLobbyTitle').textContent = active ? (status.summary?.pokemonId || 'Hostad lobby') : unknown ? 'Osäkert lobbyresultat' : pending ? 'Skapar lobby…' : 'Egen Raid NOW-lobby';
+  $('#hostLobbyTitle').textContent = active ? (status.summary?.pokemonName || bossName(status.summary?.pokemonId) || 'Hostad lobby') : unknown ? 'Osäkert lobbyresultat' : pending ? 'Skapar lobby…' : 'Egen Raid NOW-lobby';
   $('#hostLobbyStatus').textContent = active
     ? status.started === true ? 'Raiden är markerad som startad.' : `Lobby ${status.raidId} är öppen.`
     : unknown ? 'En tidigare åtgärd kunde inte bekräftas. Kontrollera Raid NOW innan du glömmer tillståndet lokalt.'
       : pending ? 'Lobbyåtgärden pågår.' : 'Skapa en lobby och hantera gäster här.';
+  renderHostedLobbyCountdown();
   $('#hostLobbyDetails').classList.toggle('hidden', !active);
   $('#hostLobbyCount').textContent = String(status.count ?? 0);
   $('#hostLobbyReadyCount').textContent = String(status.readyCount ?? 0);
@@ -1035,6 +1051,7 @@ async function refreshStatusAfterMutation() {
 function startStatusPolling() {
   if (!state.statusTimer) state.statusTimer = setInterval(refreshAutoJoinStatus, 5_000);
   if (!state.hostedLobbyTimer) state.hostedLobbyTimer = setInterval(refreshHostedLobby, 5_000);
+  if (!state.hostedLobbyCountdownTimer) state.hostedLobbyCountdownTimer = setInterval(renderHostedLobbyCountdown, 1_000);
 }
 
 function closeBrowserResources() {
@@ -1043,10 +1060,12 @@ function closeBrowserResources() {
   if (state.activeRaidTimer) clearInterval(state.activeRaidTimer);
   if (state.statusTimer) clearInterval(state.statusTimer);
   if (state.hostedLobbyTimer) clearInterval(state.hostedLobbyTimer);
+  if (state.hostedLobbyCountdownTimer) clearInterval(state.hostedLobbyCountdownTimer);
   state.eventSource = null;
   state.activeRaidTimer = null;
   state.statusTimer = null;
   state.hostedLobbyTimer = null;
+  state.hostedLobbyCountdownTimer = null;
 }
 
 function resumeBrowserResources() {

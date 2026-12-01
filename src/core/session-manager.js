@@ -313,6 +313,7 @@ export class SessionManager {
     const worker = this.#workerFactory({ adapter, store, sessionKey: key, runOperation: this.#runOperation, persist });
     const hostedLobby = new HostedLobbyController({
       adapter,
+      now: this.#now,
       persist: (snapshot) => store.update({ hostedLobby: snapshot })
     });
     const context = { sessionKey: key, store, adapter, worker, hostedLobby, clients: new Set(), activeRequests: 0, restoreError: null, workerListeners: [], pushQueue: Promise.resolve(), pushRetryTimer: null, pushStopping: false, pushStopped: false, lastAccess: this.#now() };
@@ -478,6 +479,7 @@ export class SessionManager {
       }
       context.clients.clear();
       await this.#stopPushContext(context);
+      await context.hostedLobby.shutdown?.();
       await context.worker.shutdown?.();
       if (deleteFile) await this.#deleteSessionFiles(key);
       context.removed = true;
