@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const rootUrl = new URL('../', import.meta.url);
-const cliRef = '1903356bc0533df16af900775f6f3eaa0ca98cb5';
+const cliRef = 'e89e863e6b49c120baa5d1e5aa13ea7ce84c5a96';
 
 test('container builds and verifies the exact pinned Raid NOW CLI source', async () => {
   const dockerfile = await readFile(new URL('Dockerfile', rootUrl), 'utf8');

@@ -290,6 +290,7 @@ test('runs hosted lobby management through the real CLI subprocess contract', { 
 
     const status = await request(fixture.baseUrl, cookie, '/api/hosted-lobby').then((response) => response.json());
     assert.equal(status.players[0].trainerName, 'HostedGuest');
+    assert.equal(status.players[0].kickAvailableAt, '2020-01-01T00:00:00.000Z');
     assert.equal(status.players[0].canKick, true);
     assert.equal(status.count, 1);
     const protectedReset = await request(fixture.baseUrl, cookie, '/api/session/reset', { method: 'POST' });

@@ -1,3 +1,5 @@
+import { normalizeUtcInstant } from './utc-instant.js';
+
 export function createBrowserResetController({ suspend, requestReset, resume, clearLocalData, reload }) {
   let inFlight = null;
   return {
@@ -65,7 +67,8 @@ export function serverClockOffset(serverNow, clientNow = Date.now()) {
 }
 
 export function hostedLobbyCountdownPresentation(endsAt, nowMs = Date.now()) {
-  const deadline = Date.parse(String(endsAt || ''));
+  const normalized = normalizeUtcInstant(endsAt);
+  const deadline = normalized ? Date.parse(normalized) : Number.NaN;
   if (!Number.isFinite(deadline) || !Number.isFinite(nowMs)) return null;
   const secondsRemaining = Math.max(0, Math.ceil((deadline - nowMs) / 1_000));
   const minutes = Math.floor(secondsRemaining / 60);
@@ -77,13 +80,25 @@ export function hostedLobbyCountdownPresentation(endsAt, nowMs = Date.now()) {
   };
 }
 
+export function hostedPlayerKickPresentation(kickAvailableAt, nowMs = Date.now()) {
+  const countdown = hostedLobbyCountdownPresentation(kickAvailableAt, nowMs);
+  if (!countdown) return null;
+  return {
+    secondsRemaining: countdown.secondsRemaining,
+    text: countdown.text,
+    kickable: countdown.expired
+  };
+}
+
 export function rankLabel(rank) {
   return ({ '4': 'Mega', '10': 'Dynamax', '11': 'Gigantamax' })[String(rank)] || `Tier ${rank || '?'}`;
 }
 
 export function bossCardAriaLabel(boss, waitingCount) {
   const count = Math.max(0, Number(waitingCount || 0));
-  const parts = [rankLabel(boss?.rank), boss?.displayName || 'Okänd boss'];
+  const parts = [rankLabel(boss?.rank)];
+  if (boss?.shadow === true) parts.push('Shadow');
+  parts.push(boss?.displayName || 'Okänd boss');
   if (boss?.shinyAvailable === true) parts.push('Shiny tillgänglig');
   if (Number.isInteger(boss?.maxCP20) && boss.maxCP20 > 0) parts.push(`Hundo CP utan väderboost ${boss.maxCP20}`);
   if (Number.isInteger(boss?.maxCP25) && boss.maxCP25 > 0) parts.push(`Hundo CP med väderboost ${boss.maxCP25}`);

@@ -1,3 +1,4 @@
+import { normalizeUtcInstant } from '../../public/utc-instant.js';
 import { CliCommandError, CliRunnerError } from './cli-process-runner.js';
 
 const BASE_ARGS = ['--json', '--token-file'];
@@ -44,6 +45,13 @@ function boundedIdentifier(value) {
 function nonNegativeInteger(value) {
   if (!Number.isInteger(value) || value < 0) throw protocolError();
   return value;
+}
+
+function optionalInstant(value) {
+  if (value === undefined) return null;
+  const normalized = normalizeUtcInstant(value);
+  if (!normalized) throw protocolError();
+  return normalized;
 }
 
 function booleanFlag(args, enabled, flag) {
@@ -323,6 +331,7 @@ export class CliRaidNowAdapter {
       assertBoolean(player.isMe);
       if (!Number.isInteger(player.level) || player.level < 0 || player.level > 80
         || (player.rating !== null && (!Number.isInteger(player.rating) || player.rating < -1 || player.rating > 5))) throw protocolError();
+      const kickAvailableAt = optionalInstant(player.kickAvailableAt);
       return {
         id: playerId,
         trainerName: typeof player.trainerName === 'string' ? player.trainerName : '',
@@ -330,7 +339,8 @@ export class CliRaidNowAdapter {
         countryCode: typeof player.country === 'string' ? player.country : '',
         rating: player.rating,
         ready: player.ready,
-        isMe: player.isMe
+        isMe: player.isMe,
+        kickAvailableAt
       };
     });
     if (players.length > count) throw protocolError();

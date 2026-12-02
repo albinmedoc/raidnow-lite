@@ -237,7 +237,7 @@ test('creates and manages one durable hosted lobby using only the session-owned 
     async getHostedLobbyStatus(raidId) {
       calls.push(['status', raidId]);
       return {
-        players: [{ id: 'guest-7', trainerName: 'Guest', level: 44, countryCode: 'jp', rating: 4, ready: false, isMe: false }],
+        players: [{ id: 'guest-7', trainerName: 'Guest', level: 44, countryCode: 'jp', rating: 4, ready: false, isMe: false, kickAvailableAt: '2020-01-01T00:00:00.000Z' }],
         count: 1, readyCount: 0, raidDeleted: false
       };
     },

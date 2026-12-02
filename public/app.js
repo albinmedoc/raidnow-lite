@@ -1,5 +1,5 @@
 import { clearLocalProfile, loadLocalProfile, saveLocalProfile } from './profile-storage.js';
-import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
+import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
 import { createTrainerCodeQrController, isValidTrainerCode } from './trainer-code-qr.js';
 import {
   catalogForWorkerView,
@@ -174,6 +174,14 @@ function visibleBosses() {
   });
 }
 
+function appendShadowBadge(container, boss) {
+  if (boss.shadow !== true) return;
+  const badge = document.createElement('span');
+  badge.className = 'shadow-badge';
+  badge.textContent = 'Shadow';
+  container.append(badge);
+}
+
 function createBossCard(boss, { popular = false } = {}) {
   const locked = isWorkerLocked(state.autoJoin?.state) || state.autoJoin?.state === 'matched' || Boolean(state.hostedLobby && state.hostedLobby.state !== 'none');
   const key = boss.id;
@@ -193,6 +201,7 @@ function createBossCard(boss, { popular = false } = {}) {
     const tier = document.createElement('span'); tier.className = 'tier'; tier.textContent = rankLabel(boss.rank);
     top.append(tier);
   }
+  appendShadowBadge(top, boss);
   if (boss.shinyAvailable) {
     const shiny = document.createElement('span');
     shiny.className = 'shiny-badge'; shiny.textContent = '✦'; shiny.title = 'Shiny tillgänglig';
@@ -280,6 +289,7 @@ function renderHostedPokemonOptions() {
     const label = document.createElement('span');
     const name = document.createElement('strong'); name.textContent = boss.displayName;
     const rank = document.createElement('small'); rank.textContent = rankLabel(boss.rank);
+    appendShadowBadge(label, boss);
     label.append(name, rank); option.append(image, label);
     grid.append(option);
   }
@@ -319,15 +329,36 @@ function bindHostedChoiceGroup(container, input, dataName) {
   });
 }
 
+function renderHostedPlayerCountdowns() {
+  const correctedNow = Date.now() + state.hostedLobbyClockOffsetMs;
+  for (const row of document.querySelectorAll('.host-player-row[data-kick-available-at]')) {
+    const presentation = hostedPlayerKickPresentation(row.dataset.kickAvailableAt, correctedNow);
+    const countdown = row.querySelector('.host-player-kick-countdown');
+    const kick = row.querySelector('button[data-host-kick]');
+    if (!countdown || !kick) continue;
+    if (!presentation) {
+      countdown.setAttribute('aria-live', 'off');
+      countdown.textContent = 'Kicktid saknas';
+      kick.disabled = true;
+      continue;
+    }
+    countdown.setAttribute('aria-live', presentation.kickable ? 'polite' : 'off');
+    countdown.textContent = presentation.kickable ? 'Kan kickas nu' : `Kan kickas om ${presentation.text}`;
+    kick.disabled = row.dataset.kickAllowed !== 'true' || !presentation.kickable;
+  }
+}
+
 function renderHostedLobbyCountdown() {
   const element = $('#hostLobbyCountdown');
   const countdown = hostedLobbyCountdownPresentation(state.hostedLobby?.summary?.endsAt, Date.now() + state.hostedLobbyClockOffsetMs);
   const visible = state.hostedLobby?.state === 'active' && countdown;
   element.classList.toggle('hidden', !visible);
-  if (!visible) return;
-  const value = document.createElement('strong');
-  value.textContent = countdown.text;
-  element.replaceChildren(document.createTextNode(countdown.expired ? 'Tiden är slut · lobbyn avslutas ' : 'Raiden slutar om '), value);
+  if (visible) {
+    const value = document.createElement('strong');
+    value.textContent = countdown.text;
+    element.replaceChildren(document.createTextNode(countdown.expired ? 'Tiden är slut · lobbyn avslutas ' : 'Raiden slutar om '), value);
+  }
+  renderHostedPlayerCountdowns();
 }
 
 function renderHostedLobby(status) {
@@ -361,14 +392,21 @@ function renderHostedLobby(status) {
     const empty = document.createElement('p');
     empty.className = 'muted'; empty.textContent = 'Inga gäster ännu.'; players.append(empty);
   } else {
+    const kickAllowed = active && status.started !== true && !status.operation && !status.uncertainOperation;
     for (const player of status.players) {
       const row = document.createElement('article'); row.className = 'host-player-row';
+      row.setAttribute('data-kick-available-at', player.kickAvailableAt || '');
+      row.dataset.kickAllowed = String(kickAllowed);
       const name = document.createElement('strong'); name.className = 'host-player-name'; name.textContent = player.trainerName || 'Okänd tränare';
       const meta = document.createElement('span'); meta.className = 'host-player-meta';
       const rating = player.rating === null ? 'utan betyg' : `${player.rating}/5`;
       meta.textContent = `${countryFlag(player.countryCode)} TL ${player.level} · ${rating} · ${player.ready ? 'redo' : 'inte redo'}`;
-      const identity = document.createElement('div'); identity.append(name, meta); row.append(identity);
-      const kick = document.createElement('button'); kick.type = 'button'; kick.className = 'danger'; kick.textContent = 'Kicka'; kick.disabled = !player.canKick;
+      const countdown = document.createElement('span'); countdown.className = 'host-player-kick-countdown';
+      countdown.setAttribute('role', 'status'); countdown.setAttribute('aria-live', 'off'); countdown.setAttribute('aria-atomic', 'true');
+      const identity = document.createElement('div'); identity.append(name, meta, countdown); row.append(identity);
+      const kick = document.createElement('button'); kick.type = 'button'; kick.className = 'danger'; kick.textContent = 'Kicka';
+      kick.setAttribute('data-host-kick', '');
+      kick.disabled = !player.canKick;
       kick.addEventListener('click', async () => {
         if (!window.confirm(`Kicka ${player.trainerName || 'gästen'} från lobbyn?`)) return;
         kick.disabled = true;

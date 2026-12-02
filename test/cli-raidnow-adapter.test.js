@@ -249,7 +249,7 @@ test('maps every worker operation to the primitive CLI command', async () => {
 test('maps every hosted-lobby operation to the semantic CLI contract', async () => {
   const signal = new AbortController().signal;
   const status = {
-    players: [{ id: 'guest-7', trainerName: 'Guest', level: 44, country: 'jp', rating: 0, ready: false, isMe: false }],
+    players: [{ id: 'guest-7', trainerName: 'Guest', level: 44, country: 'jp', rating: 0, ready: false, isMe: false, kickAvailableAt: '2026-12-02T03:01:21.000Z' }],
     count: 1, readyCount: 0, raidDeleted: false
   };
   const { adapter, runner } = createAdapter([
@@ -262,7 +262,7 @@ test('maps every hosted-lobby operation to the semantic CLI contract', async () 
 
   assert.deepEqual(await adapter.createHostedLobby(input, profile, { signal }), { raidId: 'raid-9' });
   assert.deepEqual(await adapter.getHostedLobbyStatus('raid-9', { signal }), {
-    players: [{ id: 'guest-7', trainerName: 'Guest', level: 44, countryCode: 'jp', rating: 0, ready: false, isMe: false }],
+    players: [{ id: 'guest-7', trainerName: 'Guest', level: 44, countryCode: 'jp', rating: 0, ready: false, isMe: false, kickAvailableAt: '2026-12-02T03:01:21.000Z' }],
     count: 1, readyCount: 0, raidDeleted: false
   });
   assert.deepEqual(await adapter.kickHostedGuest('raid-9', 'guest-7', { signal }), { kicked: true });
@@ -290,7 +290,9 @@ test('rejects malformed hosted-lobby CLI responses', async () => {
   for (const data of [
     { players: [], count: -1, readyCount: 0, raidDeleted: false },
     { players: [], count: 0, readyCount: 0, raidDeleted: 'false' },
-    { players: [{ id: 'g', ready: 0, isMe: false }], count: 1, readyCount: 0, raidDeleted: false }
+    { players: [{ id: 'g', ready: 0, isMe: false }], count: 1, readyCount: 0, raidDeleted: false },
+    { players: [{ id: 'g', ready: false, isMe: false, level: 1, rating: null, kickAvailableAt: 123 }], count: 1, readyCount: 0, raidDeleted: false },
+    { players: [{ id: 'g', ready: false, isMe: false, level: 1, rating: null, kickAvailableAt: 'not-a-time' }], count: 1, readyCount: 0, raidDeleted: false }
   ]) {
     const { adapter } = createAdapter([success('host status', data, 'listed')]);
     await assert.rejects(() => adapter.getHostedLobbyStatus('raid-9'), (error) => error.code === 'CLI_PROTOCOL_ERROR');

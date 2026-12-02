@@ -45,3 +45,14 @@ test('builds selectable bosses from the current schedule with Auto Join waiting 
   assert.deepEqual(bosses[0].pokemon, ['ザシアン(けんのおう)']);
   assert.equal('activeRaids' in bosses[0], false);
 });
+
+test('marks exact Raid NOW Shadow Pokemon identifiers without changing their English names', () => {
+  const bosses = buildRaidBossCatalog([
+    { rank: '3', pokemon: 'シャドウピカチュウ', displayName: 'Pikachu', image: '' },
+    { rank: '3', pokemon: 'ピカチュウ', displayName: 'Pikachu', image: '' }
+  ]);
+
+  assert.equal(bosses[0].displayName, 'Pikachu');
+  assert.equal(bosses[0].shadow, true);
+  assert.equal(bosses[1].shadow, false);
+});
