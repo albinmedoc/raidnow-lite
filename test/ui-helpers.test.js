@@ -7,8 +7,10 @@ import {
   createStatusOrdering,
   applyStatusIfUnchanged,
   formatLobbyPlayerCount,
+  deadlineCountdownPresentation,
   hostedLobbyCountdownPresentation,
   hostedPlayerKickPresentation,
+  lobbyPlayerPresentation,
   serverClockOffset,
   formatRaidRating,
   formatTrainerCode,
@@ -22,6 +24,42 @@ import {
   queueSelectionFromBosses,
   workflowStatusPresentation
 } from '../public/ui-helpers.js';
+
+test('deadline countdown is shared by raid and player presentations', () => {
+  const deadline = '2026-12-02T03:01:21.000Z';
+  assert.deepEqual(deadlineCountdownPresentation(deadline, Date.parse('2026-12-02T03:00:01.000Z')), {
+    secondsRemaining: 80,
+    expired: false
+  });
+  assert.deepEqual(deadlineCountdownPresentation(deadline, Date.parse(deadline)), {
+    secondsRemaining: 0,
+    expired: true
+  });
+  assert.equal(deadlineCountdownPresentation('invalid', 0), null);
+});
+
+test('lobby player presentation is shared by hosted and joined player cards', () => {
+  assert.deepEqual(lobbyPlayerPresentation({
+    trainerName: 'Misty7', level: 44, countryCode: 'jp', rating: 5, ready: true, isMe: true
+  }), {
+    trainerName: 'Misty7',
+    countryFlag: '🇯🇵',
+    countryCode: 'JP',
+    levelText: 'TL 44',
+    rating: { text: '★ 5/5', title: 'Raid NOW-rating: 5 av 5' },
+    ready: true,
+    isMe: true
+  });
+  assert.deepEqual(lobbyPlayerPresentation({}), {
+    trainerName: 'Okänd spelare',
+    countryFlag: '',
+    countryCode: '',
+    levelText: 'TL ?',
+    rating: { text: '★ —', title: 'Raid NOW-rating saknas' },
+    ready: false,
+    isMe: false
+  });
+});
 
 test('hosted lobby countdown uses an authoritative deadline and stops at zero', () => {
   const endsAt = '2026-11-27T12:35:14.000Z';

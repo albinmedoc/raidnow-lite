@@ -833,8 +833,8 @@ test('active raid player refresh survives an exact-detail lookup failure', async
 
 test('reconciles an unknown ready write before allowing another attempt', async (t) => {
   for (const scenario of [
-    { name: 'already ready', players: [{ isMe: true, ready: 1 }], status: 200, body: { ready: true, reconciled: true } },
-    { name: 'definitively not ready', players: [{ isMe: true, ready: 0 }], status: 409, body: { code: 'READY_NOT_CONFIRMED', retryAllowed: true } },
+    { name: 'already ready', players: [{ isMe: true, ready: true }], status: 200, body: { ready: true, reconciled: true } },
+    { name: 'definitively not ready', players: [{ isMe: true, ready: false }], status: 409, body: { code: 'READY_NOT_CONFIRMED', retryAllowed: true } },
     { name: 'guest missing from reconciliation read', players: [], status: 409, body: { code: 'READY_OUTCOME_UNKNOWN', retryAllowed: false } }
   ]) {
     await t.test(scenario.name, async () => {
@@ -849,7 +849,7 @@ test('reconciles an unknown ready write before allowing another attempt', async 
         },
         async listRaidPlayers() {
           playerReads += 1;
-          const players = playerReads === 1 ? [{ isMe: true, ready: 0 }] : scenario.players;
+          const players = playerReads === 1 ? [{ isMe: true, ready: false }] : scenario.players;
           return { players, count: players.length, readyCount: players.filter((player) => player.ready).length };
         }
       };

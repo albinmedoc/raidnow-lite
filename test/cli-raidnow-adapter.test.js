@@ -188,7 +188,10 @@ test('maps every worker operation to the primitive CLI command', async () => {
     hostTrainerCode: '999988887777'
   };
   const players = {
-    players: [{ id: 'p1', trainerName: 'Misty7', level: 44, country: 'jp', rating: 5, ready: true, isMe: false }],
+    players: [{
+      id: 'p1', trainerName: 'Misty7', level: 44, country: 'jp', rating: 5,
+      ready: true, isMe: false, kickAvailableAt: '2026-12-02T03:01:21.000Z'
+    }],
     count: 1,
     readyCount: 1,
     raidDeleted: false
@@ -219,7 +222,10 @@ test('maps every worker operation to the primitive CLI command', async () => {
   const found = await adapter.findRaid('raid-9', { signal });
   assert.equal(found.rpl_code, '999988887777');
   assert.deepEqual(await adapter.listRaidPlayers('raid-9', { signal }), {
-    players: [{ id: 'p1', trainerName: 'Misty7', level: 44, countryCode: 'jp', rating: 5, ready: 1, isMe: false }],
+    players: [{
+      id: 'p1', trainerName: 'Misty7', level: 44, countryCode: 'jp', rating: 5,
+      ready: true, isMe: false, kickAvailableAt: '2026-12-02T03:01:21.000Z'
+    }],
     count: 1,
     readyCount: 1,
     raidDeleted: false
@@ -280,6 +286,43 @@ test('maps every hosted-lobby operation to the semantic CLI contract', async () 
   assertCall(runner.calls[3], ['host', 'start', '--raid-id', 'raid-9'], { signal });
   assertCall(runner.calls[4], ['host', 'close', '--raid-id', 'raid-9'], { signal });
   assert.equal(runner.calls.flatMap((call) => call.args).includes(profile.trainerCode), false);
+});
+
+test('allows an omitted participant player id but requires ids for hosted guests', async () => {
+  const data = {
+    players: [{ trainerName: 'Me', level: 50, country: 'se', rating: 5, ready: false, isMe: true, kickAvailableAt: null }],
+    count: 1,
+    readyCount: 0,
+    raidDeleted: false
+  };
+  const participant = createAdapter([success('raid players', data, 'listed')]).adapter;
+  assert.deepEqual(await participant.listRaidPlayers('raid-9'), {
+    players: [{
+      id: '', trainerName: 'Me', level: 50, countryCode: 'se', rating: 5,
+      ready: false, isMe: true, kickAvailableAt: null
+    }],
+    count: 1,
+    readyCount: 0,
+    raidDeleted: false
+  });
+
+  const hosted = createAdapter([success('host status', data, 'listed')]).adapter;
+  await assert.rejects(() => hosted.getHostedLobbyStatus('raid-9'), (error) => error.code === 'CLI_PROTOCOL_ERROR');
+});
+
+test('rejects a present empty participant player id instead of treating it as omitted', async () => {
+  const data = {
+    players: [{ id: '', trainerName: 'Me', level: 50, country: 'se', rating: 5, ready: false, isMe: true }],
+    count: 1,
+    readyCount: 0,
+    raidDeleted: false
+  };
+  const { adapter } = createAdapter([success('raid players', data, 'listed')]);
+  await assert.rejects(
+    () => adapter.listRaidPlayers('raid-9'),
+    (error) => error.code === 'CLI_PROTOCOL_ERROR'
+      && error.message === 'The CLI returned an invalid response.'
+  );
 });
 
 test('rejects malformed hosted-lobby CLI responses', async () => {

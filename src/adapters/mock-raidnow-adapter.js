@@ -104,9 +104,9 @@ export class MockRaidNowAdapter {
     if (!raid) return { players: [], count: 0, readyCount: 0, raidDeleted: true };
     return {
       players: [
-        { id: 'demo-player-1', trainerName: 'DemoTrainer', level: 50, countryCode: 'se', rating: 5, ready: 1, isMe: true },
-        { id: 'demo-player-2', trainerName: 'RaidFriend', level: 47, countryCode: 'de', rating: 4, ready: 0, isMe: false },
-        { id: 'demo-player-3', trainerName: 'NewTrainer', level: 41, countryCode: 'jp', rating: 0, ready: 0, isMe: false }
+        { id: 'demo-player-1', trainerName: 'DemoTrainer', level: 50, countryCode: 'se', rating: 5, ready: true, isMe: true, kickAvailableAt: null },
+        { id: 'demo-player-2', trainerName: 'RaidFriend', level: 47, countryCode: 'de', rating: 4, ready: false, isMe: false, kickAvailableAt: null },
+        { id: 'demo-player-3', trainerName: 'NewTrainer', level: 41, countryCode: 'jp', rating: 0, ready: false, isMe: false, kickAvailableAt: null }
       ],
       count: 3,
       readyCount: 1,

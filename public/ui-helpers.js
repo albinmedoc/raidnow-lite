@@ -66,27 +66,45 @@ export function serverClockOffset(serverNow, clientNow = Date.now()) {
   return Number.isFinite(serverMs) && Number.isFinite(clientNow) ? serverMs - clientNow : null;
 }
 
+export function deadlineCountdownPresentation(deadline, nowMs = Date.now()) {
+  const normalized = normalizeUtcInstant(deadline);
+  const deadlineMs = normalized ? Date.parse(normalized) : Number.NaN;
+  if (!Number.isFinite(deadlineMs) || !Number.isFinite(nowMs)) return null;
+  const secondsRemaining = Math.max(0, Math.ceil((deadlineMs - nowMs) / 1_000));
+  return { secondsRemaining, expired: secondsRemaining === 0 };
+}
+
 export function hostedLobbyCountdownPresentation(endsAt, nowMs = Date.now()) {
-  const normalized = normalizeUtcInstant(endsAt);
-  const deadline = normalized ? Date.parse(normalized) : Number.NaN;
-  if (!Number.isFinite(deadline) || !Number.isFinite(nowMs)) return null;
-  const secondsRemaining = Math.max(0, Math.ceil((deadline - nowMs) / 1_000));
-  const minutes = Math.floor(secondsRemaining / 60);
-  const seconds = secondsRemaining % 60;
+  const countdown = deadlineCountdownPresentation(endsAt, nowMs);
+  if (!countdown) return null;
+  const minutes = Math.floor(countdown.secondsRemaining / 60);
+  const seconds = countdown.secondsRemaining % 60;
   return {
-    secondsRemaining,
-    text: `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`,
-    expired: secondsRemaining === 0
+    ...countdown,
+    text: `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
   };
 }
 
 export function hostedPlayerKickPresentation(kickAvailableAt, nowMs = Date.now()) {
-  const countdown = hostedLobbyCountdownPresentation(kickAvailableAt, nowMs);
+  const countdown = deadlineCountdownPresentation(kickAvailableAt, nowMs);
   if (!countdown) return null;
   return {
     secondsRemaining: countdown.secondsRemaining,
     text: `${countdown.secondsRemaining}s`,
     kickable: countdown.expired
+  };
+}
+
+export function lobbyPlayerPresentation(player = {}) {
+  const countryCode = String(player.countryCode || '').trim().toUpperCase();
+  return {
+    trainerName: typeof player.trainerName === 'string' && player.trainerName ? player.trainerName : 'Okänd spelare',
+    countryFlag: countryFlag(countryCode),
+    countryCode: /^[A-Z]{2}$/.test(countryCode) || countryCode === 'WORLD' ? countryCode : '',
+    levelText: Number.isInteger(player.level) && player.level > 0 ? `TL ${player.level}` : 'TL ?',
+    rating: formatRaidRating(player.rating),
+    ready: player.ready === true,
+    isMe: player.isMe === true
   };
 }
 

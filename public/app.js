@@ -1,5 +1,5 @@
 import { clearLocalProfile, loadLocalProfile, saveLocalProfile } from './profile-storage.js';
-import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
+import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, lobbyPlayerPresentation, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
 import { createTrainerCodeQrController, isValidTrainerCode } from './trainer-code-qr.js';
 import {
   catalogForWorkerView,
@@ -331,6 +331,77 @@ function bindHostedChoiceGroup(container, input, dataName) {
   });
 }
 
+function createLobbyPlayerRow(player, { hosted = false, kickAllowed = false, onKick = null } = {}) {
+  const presentation = lobbyPlayerPresentation(player);
+  const row = document.createElement(hosted ? 'article' : 'div');
+  row.className = hosted ? 'host-player-row' : 'player-row';
+
+  const name = document.createElement('div');
+  name.className = 'player-name';
+  const trainerName = document.createElement('strong');
+  trainerName.className = hosted ? 'host-player-name' : '';
+  trainerName.textContent = presentation.trainerName;
+  name.append(trainerName);
+  if (presentation.isMe) {
+    const me = document.createElement('span');
+    me.className = 'player-me';
+    me.textContent = 'Du';
+    name.append(me);
+  }
+  if (presentation.countryFlag) {
+    const country = document.createElement('span');
+    country.className = 'player-country';
+    country.textContent = presentation.countryFlag;
+    country.title = presentation.countryCode;
+    name.prepend(country);
+  }
+
+  const meta = document.createElement('span');
+  meta.className = hosted ? 'player-meta host-player-meta' : 'player-meta';
+  const level = document.createElement('span');
+  level.className = 'player-fact';
+  level.textContent = presentation.levelText;
+  const rating = document.createElement('span');
+  rating.className = 'player-fact player-rating';
+  rating.textContent = presentation.rating.text;
+  rating.title = presentation.rating.title;
+  rating.setAttribute('aria-label', presentation.rating.title);
+  meta.append(level, rating);
+  if (presentation.ready) {
+    const ready = document.createElement('span');
+    ready.className = 'player-fact player-ready';
+    ready.textContent = 'Redo';
+    meta.append(ready);
+  }
+
+  if (!hosted) {
+    row.append(name, meta);
+    return row;
+  }
+
+  row.setAttribute('data-kick-available-at', player.kickAvailableAt || '');
+  row.dataset.kickAllowed = String(kickAllowed);
+  const countdown = document.createElement('span');
+  countdown.className = 'host-player-kick-countdown';
+  countdown.setAttribute('role', 'status');
+  countdown.setAttribute('aria-live', 'off');
+  countdown.setAttribute('aria-atomic', 'true');
+  const identity = document.createElement('div');
+  identity.className = 'lobby-player-identity';
+  identity.append(name, meta, countdown);
+  row.append(identity);
+
+  const kick = document.createElement('button');
+  kick.type = 'button';
+  kick.className = 'danger';
+  kick.textContent = 'Kicka';
+  kick.setAttribute('data-host-kick', '');
+  kick.disabled = !player.canKick;
+  if (typeof onKick === 'function') kick.addEventListener('click', () => onKick({ player, button: kick }));
+  row.append(kick);
+  return row;
+}
+
 function renderHostedPlayerCountdowns() {
   const correctedNow = Date.now() + state.hostedLobbyClockOffsetMs;
   for (const row of document.querySelectorAll('.host-player-row[data-kick-available-at]')) {
@@ -397,28 +468,19 @@ function renderHostedLobby(status) {
   } else {
     const kickAllowed = active && status.started !== true && !status.operation && !status.uncertainOperation;
     for (const player of status.players) {
-      const row = document.createElement('article'); row.className = 'host-player-row';
-      row.setAttribute('data-kick-available-at', player.kickAvailableAt || '');
-      row.dataset.kickAllowed = String(kickAllowed);
-      const name = document.createElement('strong'); name.className = 'host-player-name'; name.textContent = player.trainerName || 'Okänd tränare';
-      const meta = document.createElement('span'); meta.className = 'host-player-meta';
-      const rating = player.rating === null ? 'utan betyg' : `${player.rating}/5`;
-      meta.textContent = `${countryFlag(player.countryCode)} TL ${player.level} · ${rating} · ${player.ready ? 'redo' : 'inte redo'}`;
-      const countdown = document.createElement('span'); countdown.className = 'host-player-kick-countdown';
-      countdown.setAttribute('role', 'status'); countdown.setAttribute('aria-live', 'off'); countdown.setAttribute('aria-atomic', 'true');
-      const identity = document.createElement('div'); identity.append(name, meta, countdown); row.append(identity);
-      const kick = document.createElement('button'); kick.type = 'button'; kick.className = 'danger'; kick.textContent = 'Kicka';
-      kick.setAttribute('data-host-kick', '');
-      kick.disabled = !player.canKick;
-      kick.addEventListener('click', async () => {
-        if (!window.confirm(`Kicka ${player.trainerName || 'gästen'} från lobbyn?`)) return;
-        kick.disabled = true;
-        try {
-          const guestId = player.id;
-          await mutateHostedLobby('/api/hosted-lobby/kick', { method: 'POST', body: JSON.stringify({ guestId }) });
-        } catch (error) { $('#hostLobbyMessage').textContent = error.message; }
+      const row = createLobbyPlayerRow(player, {
+        hosted: true,
+        kickAllowed,
+        onKick: async ({ button }) => {
+          if (!window.confirm(`Kicka ${player.trainerName || 'gästen'} från lobbyn?`)) return;
+          button.disabled = true;
+          try {
+            const guestId = player.id;
+            await mutateHostedLobby('/api/hosted-lobby/kick', { method: 'POST', body: JSON.stringify({ guestId }) });
+          } catch (error) { $('#hostLobbyMessage').textContent = error.message; }
+        }
       });
-      row.append(kick); players.append(row);
+      players.append(row);
     }
   }
   renderHostedLobbyCountdown();
@@ -523,36 +585,11 @@ async function loadActiveRaid() {
     $('#activeRaidReady').textContent = `${details.readyCount ?? 0}/${playerCount}`;
     $('#activeRaidMeta').textContent = `Uppdaterad ${formatTime(details.fetchedAt)}`;
     const me = details.players.find((player) => player.isMe);
-    $('#readyRaid').disabled = !me || me.ready === 1;
+    $('#readyRaid').disabled = !me || me.ready === true;
     if (isValidTrainerCode(details.raid.rpl_code)) setHostTrainerCode(details.raid.rpl_code);
     const list = $('#activeRaidPlayers');
     list.replaceChildren();
-    for (const player of details.players) {
-      const row = document.createElement('div'); row.className = 'player-row';
-      const name = document.createElement('div'); name.className = 'player-name';
-      const strong = document.createElement('strong'); strong.textContent = player.trainerName || 'Okänd spelare';
-      name.append(strong);
-      if (player.isMe) { const me = document.createElement('span'); me.className = 'player-me'; me.textContent = 'Du'; name.append(me); }
-      const flag = countryFlag(player.countryCode);
-      if (flag) {
-        const country = document.createElement('span'); country.className = 'player-country'; country.textContent = flag;
-        country.title = String(player.countryCode || '').toUpperCase();
-        name.prepend(country);
-      }
-      const meta = document.createElement('span'); meta.className = 'player-meta';
-      const level = document.createElement('span'); level.className = 'player-fact'; level.textContent = `TL ${player.level || '?'}`;
-      const rating = document.createElement('span'); rating.className = 'player-fact player-rating';
-      const ratingDisplay = formatRaidRating(player.rating);
-      rating.textContent = ratingDisplay.text;
-      rating.title = ratingDisplay.title;
-      rating.setAttribute('aria-label', rating.title);
-      meta.append(level, rating);
-      if (player.ready === 1) {
-        const ready = document.createElement('span'); ready.className = 'player-fact player-ready'; ready.textContent = 'Redo';
-        meta.append(ready);
-      }
-      row.append(name, meta); list.append(row);
-    }
+    for (const player of details.players) list.append(createLobbyPlayerRow(player));
     if (!details.players.length) {
       const empty = document.createElement('p'); empty.className = 'muted'; empty.textContent = 'Inga spelare visas ännu.'; list.append(empty);
     }

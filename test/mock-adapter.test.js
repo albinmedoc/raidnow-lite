@@ -29,6 +29,9 @@ test('mock adapter exposes rated lobby players for UI verification', async () =>
   assert.equal(details.players[0].level, 50);
   assert.equal(details.players[0].rating, 5);
   assert.equal(details.players[0].countryCode, 'se');
+  assert.equal(details.players[0].ready, true);
+  assert.equal(details.players[0].kickAvailableAt, null);
+  assert.equal(details.players[1].ready, false);
   assert.equal(details.players[2].rating, 0);
   assert.equal(details.readyCount, 1);
 });
