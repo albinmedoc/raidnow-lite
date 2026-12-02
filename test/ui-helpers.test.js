@@ -50,12 +50,12 @@ test('hosted player kick countdown uses the authoritative deadline and becomes k
   const deadline = '2026-12-02T03:01:21.000Z';
   assert.deepEqual(hostedPlayerKickPresentation(deadline, Date.parse('2026-12-02T03:00:01.000Z')), {
     secondsRemaining: 80,
-    text: '01:20',
+    text: '80s',
     kickable: false
   });
   assert.deepEqual(hostedPlayerKickPresentation(deadline, Date.parse(deadline)), {
     secondsRemaining: 0,
-    text: '00:00',
+    text: '0s',
     kickable: true
   });
   assert.equal(hostedPlayerKickPresentation('', 0), null);
