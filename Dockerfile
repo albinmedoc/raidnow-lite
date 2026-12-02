@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-ARG RAIDNOW_CLI_REF=e89e863e6b49c120baa5d1e5aa13ea7ce84c5a96
+ARG RAIDNOW_CLI_REF=b7ac77f811fe90d40d6c36c45a504588e75517e8
 
 FROM golang:1.27.4-alpine AS raidnow-cli-builder
 

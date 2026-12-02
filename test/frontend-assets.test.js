@@ -139,9 +139,15 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   const hostedLobbySource = source.slice(source.indexOf('function renderHostedLobby(status)'), source.indexOf('async function mutateHostedLobby'));
   assert.ok(hostedLobbySource.indexOf('players.replaceChildren()') < hostedLobbySource.lastIndexOf('renderHostedLobbyCountdown()'));
   assert.match(source, /setInterval\(renderHostedLobbyCountdown, 1_000\)/);
+  assert.match(html, /id="activeRaidCountdown"/);
+  assert.match(source, /hostedLobbyCountdownPresentation\(state\.activeRaidEndsAt/);
+  assert.match(source, /setInterval\(renderActiveRaidCountdown, 1_000\)/);
+  const closeBrowserResourcesSource = source.slice(source.indexOf('function closeBrowserResources()'), source.indexOf('function resumeBrowserResources()'));
+  assert.match(closeBrowserResourcesSource, /clearInterval\(state\.activeRaidCountdownTimer\)/);
   assert.match(css, /\.host-lobby-dialog-card\{[^}]*overflow-y:auto/);
   assert.match(css, /\.host-player-name\{[^}]*overflow-wrap:anywhere/);
   assert.match(css, /\.host-player-row\{[^}]*min-width:0/);
+  assert.match(css, /@media\(max-width:390px\)\{[^}]*\.active-raid-heading \.actions\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(css, /\.host-pokemon-grid\{/);
   assert.match(css, /\.host-weather-grid\{/);
   assert.match(css, /\.host-lobby-dialog-card\{[^}]*width:auto;[^}]*min-width:0/);
@@ -173,8 +179,8 @@ test('raid search cards visibly identify Shadow Pokemon', async () => {
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v30/);
-  assert.doesNotMatch(source, /raidnow-shell-v29/);
+  assert.match(source, /raidnow-shell-v31/);
+  assert.doesNotMatch(source, /raidnow-shell-v30/);
   assert.match(source, /const SHELL_ASSETS = \[/);
   assert.match(source, /'\/utc-instant\.js'/);
   assert.match(source, /'\/icons\/shadow\.svg'/);

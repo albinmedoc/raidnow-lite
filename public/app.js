@@ -26,6 +26,9 @@ const state = {
   hostedLobbyRefreshInFlight: false,
   activeRaidId: null,
   activeRaidTimer: null,
+  activeRaidCountdownTimer: null,
+  activeRaidEndsAt: null,
+  activeRaidClockOffsetMs: 0,
   activeRaidRequestGeneration: 0,
   eventSource: null,
   statusTimer: null,
@@ -436,6 +439,18 @@ function renderHostedLobbyCountdown() {
   renderHostedPlayerCountdowns();
 }
 
+function renderActiveRaidCountdown() {
+  const element = $('#activeRaidCountdown');
+  const countdown = hostedLobbyCountdownPresentation(state.activeRaidEndsAt, Date.now() + state.activeRaidClockOffsetMs);
+  if (!countdown) {
+    element.textContent = '—';
+    element.setAttribute('aria-label', 'Sluttid saknas');
+    return;
+  }
+  element.textContent = countdown.expired ? 'Avslutad' : countdown.text;
+  element.setAttribute('aria-label', countdown.expired ? 'Raiden är avslutad' : `Raiden slutar om ${countdown.text}`);
+}
+
 function renderHostedLobby(status) {
   const wasLocked = Boolean(state.hostedLobby && state.hostedLobby.state !== 'none');
   const offset = serverClockOffset(status.serverNow, Date.now());
@@ -576,6 +591,10 @@ async function loadActiveRaid() {
       })
     });
     if (!details) return;
+    const offset = serverClockOffset(details.fetchedAt, Date.now());
+    if (offset !== null) state.activeRaidClockOffsetMs = offset;
+    state.activeRaidEndsAt = details.raid.endsAt ?? null;
+    renderActiveRaidCountdown();
     $('#matchedBoss').textContent = bossName(details.raid.rpl_pokemon || details.raid.display_name);
     $('#activeRaidHost').textContent = details.raid.rpl_tid || 'Okänd host';
     $('#activeRaidHostMeta').textContent = Number(details.raid.rpl_level) > 0 ? `TL ${Number(details.raid.rpl_level)}` : '';
@@ -613,8 +632,13 @@ function updateActiveRaidPolling(matched) {
   const raidId = matched?.rpl_id ? String(matched.rpl_id) : null;
   if (!raidId) {
     if (state.activeRaidTimer) clearInterval(state.activeRaidTimer);
+    if (state.activeRaidCountdownTimer) clearInterval(state.activeRaidCountdownTimer);
     state.activeRaidTimer = null;
+    state.activeRaidCountdownTimer = null;
     state.activeRaidId = null;
+    state.activeRaidEndsAt = null;
+    state.activeRaidClockOffsetMs = 0;
+    renderActiveRaidCountdown();
     $('#readyRaid').disabled = true;
     setHostTrainerCode(null);
     return;
@@ -624,12 +648,16 @@ function updateActiveRaidPolling(matched) {
     if (state.activeRaidTimer) clearInterval(state.activeRaidTimer);
     state.activeRaidTimer = null;
     state.activeRaidId = raidId;
+    state.activeRaidEndsAt = null;
+    state.activeRaidClockOffsetMs = 0;
+    renderActiveRaidCountdown();
     $('#readyRaid').disabled = true;
     setHostTrainerCode(null);
     if (isValidTrainerCode(matched.rpl_code)) setHostTrainerCode(matched.rpl_code);
   }
   if (changedRaid || !state.activeRaidTimer) loadActiveRaid();
   if (!state.activeRaidTimer) state.activeRaidTimer = setInterval(loadActiveRaid, 5_000);
+  if (!state.activeRaidCountdownTimer) state.activeRaidCountdownTimer = setInterval(renderActiveRaidCountdown, 1_000);
 }
 
 function applySelectionPreferences(status) {
@@ -1137,11 +1165,13 @@ function closeBrowserResources() {
   const events = state.eventSource;
   if (events) events.close();
   if (state.activeRaidTimer) clearInterval(state.activeRaidTimer);
+  if (state.activeRaidCountdownTimer) clearInterval(state.activeRaidCountdownTimer);
   if (state.statusTimer) clearInterval(state.statusTimer);
   if (state.hostedLobbyTimer) clearInterval(state.hostedLobbyTimer);
   if (state.hostedLobbyCountdownTimer) clearInterval(state.hostedLobbyCountdownTimer);
   state.eventSource = null;
   state.activeRaidTimer = null;
+  state.activeRaidCountdownTimer = null;
   state.statusTimer = null;
   state.hostedLobbyTimer = null;
   state.hostedLobbyCountdownTimer = null;

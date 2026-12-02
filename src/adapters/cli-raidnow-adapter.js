@@ -54,7 +54,14 @@ function nonNegativeInteger(value) {
 }
 
 function optionalInstant(value) {
-  if (value === undefined || value === null) return null;
+  if (value === undefined) return null;
+  const normalized = normalizeUtcInstant(value);
+  if (!normalized) throw protocolError();
+  return normalized;
+}
+
+function optionalRaidEndAt(value) {
+  if (value === undefined) return null;
   const normalized = normalizeUtcInstant(value);
   if (!normalized) throw protocolError();
   return normalized;
@@ -73,7 +80,7 @@ function normalizeRaidPlayers(data, { requirePlayerIds = false } = {}) {
     assertBoolean(player.ready);
     assertBoolean(player.isMe);
     if (!Number.isInteger(player.level) || player.level < 0 || player.level > 80
-      || (player.rating !== null && (!Number.isInteger(player.rating) || player.rating < -1 || player.rating > 5))) throw protocolError();
+      || (player.rating !== null && (!Number.isInteger(player.rating) || player.rating < 0 || player.rating > 5))) throw protocolError();
     return {
       id,
       trainerName: typeof player.trainerName === 'string' ? player.trainerName : '',
@@ -148,7 +155,10 @@ function legacyRaid(raid, { exact = false } = {}) {
     my: raid.isMe ? 1 : 0,
     rpl_glevel: raid.minimumGuestLevel
   };
-  if (exact && Object.hasOwn(raid, 'hostTrainerCode')) result.rpl_code = raid.hostTrainerCode;
+  if (exact) {
+    result.endsAt = optionalRaidEndAt(raid.endsAt);
+    if (Object.hasOwn(raid, 'hostTrainerCode')) result.rpl_code = raid.hostTrainerCode;
+  }
   return result;
 }
 
