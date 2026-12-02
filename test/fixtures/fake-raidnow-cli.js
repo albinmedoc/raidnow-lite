@@ -139,7 +139,7 @@ async function runService(argv) {
     case 'host status':
       if (!sameArgs(commandArgs, ['host', 'status', '--raid-id', 'host-process-1'])) break;
       serviceSuccess(command, 'listed', {
-        players: [{ id: 'guest-process-1', trainerName: 'HostedGuest', level: 44, country: 'jp', rating: 0, ready: false, isMe: false }],
+        players: [{ id: 'guest-process-1', trainerName: 'HostedGuest', level: 44, country: 'jp', rating: 0, ready: false, isMe: false, kickAvailableAt: '2020-01-01T00:00:00Z' }],
         count: 1, readyCount: 0, raidDeleted: false
       });
       return;

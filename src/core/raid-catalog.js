@@ -51,6 +51,7 @@ export function buildRaidBossCatalog(currentBosses = []) {
       pokemon: [pokemon],
       displayName: readableName(current.displayName || pokemon),
       image: current.image || '',
+      shadow: pokemon.startsWith('シャドウ'),
       shinyAvailable: current.shinyAvailable === true,
       maxCP20: optionalCP(current.maxCP20),
       maxCP25: optionalCP(current.maxCP25),

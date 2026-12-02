@@ -439,7 +439,7 @@ test('start, kick and close target only the persisted lobby and serialize writes
   const { controller } = createController({
     async getHostedLobbyStatus(id) {
       calls.push(['status', id]);
-      return { players: [{ id: 'guest-7', trainerName: 'Guest', level: 50, countryCode: 'se', rating: 4, ready: false }], count: 1, readyCount: 0, raidDeleted: false };
+      return { players: [{ id: 'guest-7', trainerName: 'Guest', level: 50, countryCode: 'se', rating: 4, ready: false, kickAvailableAt: '2026-01-01T00:00:00.000Z' }], count: 1, readyCount: 0, raidDeleted: false };
     },
     async kickHostedGuest(id, guestId) { calls.push(['kick', id, guestId]); return { kicked: true }; },
     async startHostedLobby(id) { calls.push(['start', id]); return { started: true }; },
@@ -452,6 +452,91 @@ test('start, kick and close target only the persisted lobby and serialize writes
   assert.deepEqual(calls, [
     ['status', 'raid-9'], ['kick', 'raid-9', 'guest-7'], ['start', 'raid-9'], ['close', 'raid-9']
   ]);
+});
+
+test('hosted guests become kickable only at their server-authoritative deadline', async () => {
+  const clock = new FakeClock();
+  clock.nowMs = Date.parse('2026-12-02T03:00:01.000Z');
+  const deadline = '2026-12-02T03:01:21.000Z';
+  const calls = [];
+  const saved = {
+    schemaVersion: 1,
+    lobby: { state: 'active', raidId: 'raid-9', summary: { pokemonId: '25' } },
+    started: false,
+    operation: null,
+    uncertain: null,
+    closeRetryBlocked: false,
+    lastError: null,
+    opSequence: 1
+  };
+  const details = {
+    players: [{ id: 'guest-7', trainerName: 'Guest', level: 50, countryCode: 'se', rating: 4, ready: false, kickAvailableAt: deadline }],
+    count: 1, readyCount: 0, raidDeleted: false
+  };
+  const { controller } = createController({
+    async getHostedLobbyStatus() { return structuredClone(details); },
+    async kickHostedGuest(id, guestId) { calls.push([id, guestId]); return { kicked: true }; }
+  }, saved, { now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+
+  await controller.restore(saved);
+  let status = await controller.refresh();
+  assert.equal(status.players[0].kickAvailableAt, deadline);
+  assert.equal(status.players[0].canKick, false);
+  await assert.rejects(() => controller.kick('guest-7'), (error) => error.status === 409 && error.code === 'GUEST_KICK_TOO_EARLY');
+  assert.deepEqual(calls, []);
+
+  clock.tick(80_000);
+  status = controller.status();
+  assert.equal(status.players[0].canKick, true);
+  await controller.kick('guest-7');
+  assert.deepEqual(calls, [['raid-9', 'guest-7']]);
+});
+
+test('hosted guests with missing, malformed, or ambiguous deadlines can never dispatch a kick', async () => {
+  const invalidDeadlines = [
+    undefined, null, '', ' ', '2026-12-02',
+    '2026-12-02T03:01:21+00:00', 'Wed, 02 Dec 2026 03:01:21 GMT',
+    '2026-12-02T03:01:21.1Z', '2026-12-02T03:01:21.1234Z'
+  ];
+  for (const kickAvailableAt of invalidDeadlines) {
+    const calls = [];
+    const saved = {
+      schemaVersion: 1,
+      lobby: { state: 'active', raidId: 'raid-9', summary: { pokemonId: '25' } },
+      started: false, operation: null, uncertain: null, closeRetryBlocked: false, lastError: null, opSequence: 1
+    };
+    const player = { id: 'guest-7', trainerName: 'Guest', level: 50, countryCode: 'se', rating: 4, ready: false };
+    if (kickAvailableAt !== undefined) player.kickAvailableAt = kickAvailableAt;
+    const { controller } = createController({
+      async getHostedLobbyStatus() { return { players: [player], count: 1, readyCount: 0, raidDeleted: false }; },
+      async kickHostedGuest() { calls.push('kick'); return { kicked: true }; }
+    }, saved);
+    await controller.restore(saved);
+    await assert.rejects(() => controller.kick('guest-7'), (error) => error.status === 409 && error.code === 'GUEST_KICK_TIME_UNAVAILABLE');
+    assert.deepEqual(calls, [], String(kickAvailableAt));
+  }
+
+  const duplicateCalls = [];
+  const saved = {
+    schemaVersion: 1,
+    lobby: { state: 'active', raidId: 'raid-9', summary: { pokemonId: '25' } },
+    started: false, operation: null, uncertain: null, closeRetryBlocked: false, lastError: null, opSequence: 1
+  };
+  const { controller } = createController({
+    async getHostedLobbyStatus() {
+      return {
+        players: [
+          { id: 'guest-7', kickAvailableAt: '2020-01-01T00:00:00Z' },
+          { id: 'guest-7', kickAvailableAt: '2099-01-01T00:00:00Z' }
+        ],
+        count: 2, readyCount: 0, raidDeleted: false
+      };
+    },
+    async kickHostedGuest() { duplicateCalls.push('kick'); return { kicked: true }; }
+  }, saved);
+  await controller.restore(saved);
+  await assert.rejects(() => controller.kick('guest-7'), (error) => error.status === 409 && error.code === 'GUEST_ID_AMBIGUOUS');
+  assert.deepEqual(duplicateCalls, []);
 });
 
 test('synchronous hosted-lobby adapter failures settle without leaving an in-flight operation', async () => {

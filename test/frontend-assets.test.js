@@ -105,6 +105,7 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.match(html, /class="host-weather-option[^"]*"[^>]*data-weather="cloudy"/);
   assert.match(html, /class="host-weather-option[^"]*"[^>]*data-weather="rain"/);
   assert.match(source, /image\.src = boss\.image/);
+  assert.match(source, /appendShadowBadge\(label, boss\)/);
   assert.match(source, /timeRemaining:\s*\$\('#hostRaidTimeRemaining'\)\.value/);
   assert.doesNotMatch(source, /hostedWireDate|defaultHostedStartDate/);
   assert.match(source, /ArrowLeft.*ArrowRight.*ArrowUp.*ArrowDown/);
@@ -128,6 +129,13 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.match(source, /if \(!current\) return \{ stale: true \}/);
   assert.match(source, /status\.summary\?\.pokemonName/);
   assert.match(source, /hostedLobbyCountdownPresentation\(state\.hostedLobby\?\.summary\?\.endsAt/);
+  assert.match(source, /hostedPlayerKickPresentation\(row\.dataset\.kickAvailableAt/);
+  assert.match(source, /data-kick-available-at/);
+  assert.match(source, /Kan kickas om/);
+  assert.match(source, /Kan kickas nu/);
+  assert.match(source, /countdown\.setAttribute\('aria-live', presentation\.kickable \? 'polite' : 'off'\)/);
+  const playerCountdownSource = source.slice(source.indexOf('function renderHostedPlayerCountdowns'), source.indexOf('function renderHostedLobbyCountdown'));
+  assert.doesNotMatch(playerCountdownSource, /request\(|fetch\(|\/api\//);
   assert.match(source, /setInterval\(renderHostedLobbyCountdown, 1_000\)/);
   assert.match(css, /\.host-lobby-dialog-card\{[^}]*overflow-y:auto/);
   assert.match(css, /\.host-player-name\{[^}]*overflow-wrap:anywhere/);
@@ -139,11 +147,18 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.doesNotMatch(css, /\.host-lobby-dialog-card\{[^}]*(?:max-width:none|overflow-x:hidden)/);
 });
 
+test('raid search cards visibly identify Shadow Pokemon', async () => {
+  const [source, css] = await Promise.all([asset('app.js'), asset('styles.css')]);
+  assert.match(source, /appendShadowBadge\(top, boss\)/);
+  assert.match(css, /\.shadow-badge\{/);
+});
+
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v27/);
-  assert.doesNotMatch(source, /raidnow-shell-v26/);
+  assert.match(source, /raidnow-shell-v28/);
+  assert.doesNotMatch(source, /raidnow-shell-v27/);
   assert.match(source, /const SHELL_ASSETS = \[/);
+  assert.match(source, /'\/utc-instant\.js'/);
   assert.match(source, /request\.method !== 'GET'/);
   assert.match(source, /url\.origin !== self\.location\.origin/);
   assert.match(source, /url\.pathname\.startsWith\('\/api\/'\)/);

@@ -8,6 +8,7 @@ import {
   applyStatusIfUnchanged,
   formatLobbyPlayerCount,
   hostedLobbyCountdownPresentation,
+  hostedPlayerKickPresentation,
   serverClockOffset,
   formatRaidRating,
   formatTrainerCode,
@@ -43,6 +44,26 @@ test('hosted lobby countdown uses server clock offset instead of the browser clo
   assert.equal(offset, -300_000);
   assert.equal(hostedLobbyCountdownPresentation('2026-11-27T12:35:14.000Z', clientNow + offset).text, '04:59');
   assert.equal(serverClockOffset('invalid', clientNow), null);
+});
+
+test('hosted player kick countdown uses the authoritative deadline and becomes kickable at zero', () => {
+  const deadline = '2026-12-02T03:01:21.000Z';
+  assert.deepEqual(hostedPlayerKickPresentation(deadline, Date.parse('2026-12-02T03:00:01.000Z')), {
+    secondsRemaining: 80,
+    text: '01:20',
+    kickable: false
+  });
+  assert.deepEqual(hostedPlayerKickPresentation(deadline, Date.parse(deadline)), {
+    secondsRemaining: 0,
+    text: '00:00',
+    kickable: true
+  });
+  assert.equal(hostedPlayerKickPresentation('', 0), null);
+  for (const value of [
+    ' ', '2026-12-02', '2026-12-02T03:01:21+00:00',
+    'Wed, 02 Dec 2026 03:01:21 GMT', '2026-12-02T03:01:21.1Z',
+    '2026-12-02T03:01:21.1234Z'
+  ]) assert.equal(hostedPlayerKickPresentation(value, 0), null, value);
 });
 
 test('status ordering rejects reads older than a hosted-lobby mutation', () => {
@@ -83,6 +104,12 @@ test('boss card accessibility names retain shiny and CP metadata for Dynamax bos
   assert.equal(bossCardAriaLabel({
     rank: '5', displayName: 'Ordinary Boss', shinyAvailable: false, maxCP20: null, maxCP25: null
   }, 1), 'Tier 5, Ordinary Boss, 1 person i kö');
+});
+
+test('boss card accessibility names identify Shadow Pokemon', () => {
+  assert.equal(bossCardAriaLabel({
+    rank: '3', displayName: 'Pikachu', shadow: true, shinyAvailable: false, maxCP20: null, maxCP25: null
+  }, 0), 'Tier 3, Shadow, Pikachu, 0 personer i kö');
 });
 
 test('builds paired queue arguments when selected bosses share a tier', () => {

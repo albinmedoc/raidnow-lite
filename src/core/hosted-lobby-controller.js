@@ -1,3 +1,4 @@
+import { normalizeUtcInstant } from '../../public/utc-instant.js';
 import { normalizeAdapterSettlement } from './adapter-outcome.js';
 
 const SCHEMA_VERSION = 1;
@@ -77,7 +78,13 @@ function normalizeSnapshot(saved) {
   return snapshot;
 }
 
-function publicPlayer(player, canKick) {
+function playerKickAvailableAt(player) {
+  const value = normalizeUtcInstant(player?.kickAvailableAt);
+  return value ? { value, timestamp: Date.parse(value) } : null;
+}
+
+function publicPlayer(player, canKick, now) {
+  const kickDeadline = playerKickAvailableAt(player);
   return {
     id: player.id,
     trainerName: player.trainerName,
@@ -85,7 +92,8 @@ function publicPlayer(player, canKick) {
     countryCode: player.countryCode,
     rating: player.rating,
     ready: player.ready,
-    canKick
+    kickAvailableAt: kickDeadline?.value ?? null,
+    canKick: canKick && kickDeadline !== null && now >= kickDeadline.timestamp
   };
 }
 
@@ -130,16 +138,17 @@ export class HostedLobbyController {
     const raidKnown = boundedId(snapshot.lobby.raidId);
     const active = snapshot.lobby.state === 'active' && raidKnown;
     const canKick = active && snapshot.started !== true && !busy && !uncertainKind;
+    const now = this.#now();
     return {
       state: snapshot.lobby.state,
-      serverNow: new Date(this.#now()).toISOString(),
+      serverNow: new Date(now).toISOString(),
       raidId: snapshot.lobby.raidId,
       summary: snapshot.lobby.summary ? structuredClone(snapshot.lobby.summary) : null,
       started: snapshot.started,
       operation: snapshot.operation?.kind ?? null,
       uncertainOperation: uncertainKind,
       error: snapshot.lastError,
-      players: (this.#details?.players ?? []).map((player) => publicPlayer(player, canKick)),
+      players: (this.#details?.players ?? []).map((player) => publicPlayer(player, canKick, now)),
       count: this.#details?.count ?? 0,
       readyCount: this.#details?.readyCount ?? 0,
       canCreate: snapshot.lobby.state === 'none' && !busy && !uncertainKind,
@@ -238,7 +247,13 @@ export class HostedLobbyController {
         await this.#persist(this.#snapshot);
         throw lifecycleError(410, 'Lobbyn finns inte längre.', 'HOSTED_LOBBY_ENDED');
       }
-      if (!details.players.some((player) => player.id === guestId)) throw lifecycleError(404, 'Gästen finns inte i lobbyn.', 'GUEST_NOT_FOUND');
+      const guests = details.players.filter((player) => player.id === guestId);
+      if (guests.length === 0) throw lifecycleError(404, 'Gästen finns inte i lobbyn.', 'GUEST_NOT_FOUND');
+      if (guests.length !== 1) throw lifecycleError(409, 'Gästens identitet är inte entydig.', 'GUEST_ID_AMBIGUOUS');
+      const [guest] = guests;
+      const kickDeadline = playerKickAvailableAt(guest);
+      if (!kickDeadline) throw lifecycleError(409, 'Raid NOW saknar en giltig kicktid för gästen.', 'GUEST_KICK_TIME_UNAVAILABLE');
+      if (this.#now() < kickDeadline.timestamp) throw lifecycleError(409, 'Gästens vänförfrågningstid har inte gått ut ännu.', 'GUEST_KICK_TOO_EARLY');
       this.#details = structuredClone(details);
       const operation = await this.#begin('kick', { raidId, guestId });
       const outcome = await this.#settle(operation, () => this.#adapter.kickHostedGuest(raidId, guestId));
