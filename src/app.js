@@ -478,8 +478,8 @@ export function createApp({ adapter, store, sessionManager = null, pushNotifier 
           try {
             const details = await activeAdapter.listRaidPlayers(status.raid.rpl_id);
             const me = details.players?.find((player) => player.isMe);
-            if (me?.ready === 1) return sendJson(response, 200, { ready: true, reconciled: true });
-            if (me?.ready === 0) {
+            if (me?.ready === true) return sendJson(response, 200, { ready: true, reconciled: true });
+            if (me?.ready === false) {
               return sendJson(response, 409, {
                 code: 'READY_NOT_CONFIRMED',
                 retryAllowed: true,

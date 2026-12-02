@@ -470,7 +470,7 @@ test('hosted guests become kickable only at their server-authoritative deadline'
     opSequence: 1
   };
   const details = {
-    players: [{ id: 'guest-7', trainerName: 'Guest', level: 50, countryCode: 'se', rating: 4, ready: false, kickAvailableAt: deadline }],
+    players: [{ id: 'guest-7', trainerName: 'Guest', level: 50, countryCode: 'se', rating: 4, ready: false, isMe: false, kickAvailableAt: deadline }],
     count: 1, readyCount: 0, raidDeleted: false
   };
   const { controller } = createController({
@@ -480,6 +480,7 @@ test('hosted guests become kickable only at their server-authoritative deadline'
 
   await controller.restore(saved);
   let status = await controller.refresh();
+  assert.equal(status.players[0].isMe, false);
   assert.equal(status.players[0].kickAvailableAt, deadline);
   assert.equal(status.players[0].canKick, false);
   await assert.rejects(() => controller.kick('guest-7'), (error) => error.status === 409 && error.code === 'GUEST_KICK_TOO_EARLY');

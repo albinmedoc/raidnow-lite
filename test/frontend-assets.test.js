@@ -139,14 +139,32 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   const hostedLobbySource = source.slice(source.indexOf('function renderHostedLobby(status)'), source.indexOf('async function mutateHostedLobby'));
   assert.ok(hostedLobbySource.indexOf('players.replaceChildren()') < hostedLobbySource.lastIndexOf('renderHostedLobbyCountdown()'));
   assert.match(source, /setInterval\(renderHostedLobbyCountdown, 1_000\)/);
+  assert.match(html, /id="activeRaidCountdown"/);
+  assert.match(source, /hostedLobbyCountdownPresentation\(state\.activeRaidEndsAt/);
+  assert.match(source, /setInterval\(renderActiveRaidCountdown, 1_000\)/);
+  const closeBrowserResourcesSource = source.slice(source.indexOf('function closeBrowserResources()'), source.indexOf('function resumeBrowserResources()'));
+  assert.match(closeBrowserResourcesSource, /clearInterval\(state\.activeRaidCountdownTimer\)/);
   assert.match(css, /\.host-lobby-dialog-card\{[^}]*overflow-y:auto/);
   assert.match(css, /\.host-player-name\{[^}]*overflow-wrap:anywhere/);
   assert.match(css, /\.host-player-row\{[^}]*min-width:0/);
+  assert.match(css, /@media\(max-width:390px\)\{[^}]*\.active-raid-heading \.actions\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(css, /\.host-pokemon-grid\{/);
   assert.match(css, /\.host-weather-grid\{/);
   assert.match(css, /\.host-lobby-dialog-card\{[^}]*width:auto;[^}]*min-width:0/);
   assert.doesNotMatch(css, /\.host-lobby-dialog-card\{[^}]*width:(?:720px|min\(|calc\()/);
   assert.doesNotMatch(css, /\.host-lobby-dialog-card\{[^}]*(?:max-width:none|overflow-x:hidden)/);
+});
+
+test('hosted and joined lobby views use one shared player-card renderer', async () => {
+  const source = await asset('app.js');
+  assert.match(source, /function createLobbyPlayerRow\(player,/);
+  assert.equal((source.match(/createLobbyPlayerRow\(player/g) || []).length, 3);
+  const hosted = source.slice(source.indexOf('function renderHostedLobby(status)'), source.indexOf('async function mutateHostedLobby'));
+  const joined = source.slice(source.indexOf('async function loadActiveRaid()'), source.indexOf('function updateActiveRaidPolling'));
+  assert.match(hosted, /createLobbyPlayerRow\(player,/);
+  assert.match(joined, /createLobbyPlayerRow\(player\)/);
+  assert.doesNotMatch(joined, /document\.createElement\('div'\); row\.className = 'player-row'/);
+  assert.doesNotMatch(hosted, /document\.createElement\('article'\); row\.className = 'host-player-row'/);
 });
 
 test('raid search cards visibly identify Shadow Pokemon', async () => {
@@ -161,8 +179,8 @@ test('raid search cards visibly identify Shadow Pokemon', async () => {
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v29/);
-  assert.doesNotMatch(source, /raidnow-shell-v28/);
+  assert.match(source, /raidnow-shell-v31/);
+  assert.doesNotMatch(source, /raidnow-shell-v30/);
   assert.match(source, /const SHELL_ASSETS = \[/);
   assert.match(source, /'\/utc-instant\.js'/);
   assert.match(source, /'\/icons\/shadow\.svg'/);
@@ -331,9 +349,10 @@ test('matched raid UI keeps copy and exposes an accessible local QR dialog', asy
   assert.match(html, /class="active-raid-qr"/);
   assert.match(source, /createTrainerCodeQrController/);
   assert.match(source, /activeRaidQrImage/);
-  assert.match(source, /player\.rating/);
-  assert.match(source, /countryFlag/);
-  assert.match(source, /formatRaidRating/);
+  assert.match(source, /lobbyPlayerPresentation/);
+  assert.match(helpers, /player\.rating/);
+  assert.match(helpers, /countryFlag/);
+  assert.match(helpers, /formatRaidRating/);
   assert.match(helpers, /Raid NOW-rating/);
   assert.match(source, /setHostTrainerCode\(details\.raid\.rpl_code\)/);
   assert.match(source, /\/api\/active-raid\/ready/);

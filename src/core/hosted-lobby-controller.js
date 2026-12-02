@@ -92,6 +92,7 @@ function publicPlayer(player, canKick, now) {
     countryCode: player.countryCode,
     rating: player.rating,
     ready: player.ready,
+    isMe: player.isMe,
     kickAvailableAt: kickDeadline?.value ?? null,
     canKick: canKick && kickDeadline !== null && now >= kickDeadline.timestamp
   };

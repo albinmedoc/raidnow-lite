@@ -42,6 +42,12 @@ function boundedIdentifier(value) {
   return value;
 }
 
+function optionalIdentifier(value) {
+  if (value === undefined) return '';
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256 || value.trim() !== value) throw protocolError();
+  return value;
+}
+
 function nonNegativeInteger(value) {
   if (!Number.isInteger(value) || value < 0) throw protocolError();
   return value;
@@ -52,6 +58,42 @@ function optionalInstant(value) {
   const normalized = normalizeUtcInstant(value);
   if (!normalized) throw protocolError();
   return normalized;
+}
+
+function optionalRaidEndAt(value) {
+  if (value === undefined) return null;
+  const normalized = normalizeUtcInstant(value);
+  if (!normalized) throw protocolError();
+  return normalized;
+}
+
+function normalizeRaidPlayers(data, { requirePlayerIds = false } = {}) {
+  if (!isObject(data)) throw protocolError();
+  assertObjectArray(data.players);
+  assertBoolean(data.raidDeleted);
+  const count = nonNegativeInteger(data.count);
+  const readyCount = nonNegativeInteger(data.readyCount);
+  if (readyCount > count) throw protocolError();
+  const players = data.players.map((player) => {
+    const id = optionalIdentifier(player.id);
+    if (requirePlayerIds && !id) throw protocolError();
+    assertBoolean(player.ready);
+    assertBoolean(player.isMe);
+    if (!Number.isInteger(player.level) || player.level < 0 || player.level > 80
+      || (player.rating !== null && (!Number.isInteger(player.rating) || player.rating < 0 || player.rating > 5))) throw protocolError();
+    return {
+      id,
+      trainerName: typeof player.trainerName === 'string' ? player.trainerName : '',
+      level: player.level,
+      countryCode: typeof player.country === 'string' ? player.country : '',
+      rating: player.rating,
+      ready: player.ready,
+      isMe: player.isMe,
+      kickAvailableAt: optionalInstant(player.kickAvailableAt)
+    };
+  });
+  if (players.length > count) throw protocolError();
+  return { players, count, readyCount, raidDeleted: data.raidDeleted };
 }
 
 function booleanFlag(args, enabled, flag) {
@@ -113,7 +155,10 @@ function legacyRaid(raid, { exact = false } = {}) {
     my: raid.isMe ? 1 : 0,
     rpl_glevel: raid.minimumGuestLevel
   };
-  if (exact && Object.hasOwn(raid, 'hostTrainerCode')) result.rpl_code = raid.hostTrainerCode;
+  if (exact) {
+    result.endsAt = optionalRaidEndAt(raid.endsAt);
+    if (Object.hasOwn(raid, 'hostTrainerCode')) result.rpl_code = raid.hostTrainerCode;
+  }
   return result;
 }
 
@@ -319,32 +364,7 @@ export class CliRaidNowAdapter {
   async getHostedLobbyStatus(id, { signal } = {}) {
     const raidId = boundedIdentifier(String(id));
     const data = await this.#run(['host', 'status', '--raid-id', raidId], { signal });
-    this.#assertObject(data);
-    assertObjectArray(data.players);
-    assertBoolean(data.raidDeleted);
-    const count = nonNegativeInteger(data.count);
-    const readyCount = nonNegativeInteger(data.readyCount);
-    if (readyCount > count) throw protocolError();
-    const players = data.players.map((player) => {
-      const playerId = boundedIdentifier(player.id);
-      assertBoolean(player.ready);
-      assertBoolean(player.isMe);
-      if (!Number.isInteger(player.level) || player.level < 0 || player.level > 80
-        || (player.rating !== null && (!Number.isInteger(player.rating) || player.rating < -1 || player.rating > 5))) throw protocolError();
-      const kickAvailableAt = optionalInstant(player.kickAvailableAt);
-      return {
-        id: playerId,
-        trainerName: typeof player.trainerName === 'string' ? player.trainerName : '',
-        level: player.level,
-        countryCode: typeof player.country === 'string' ? player.country : '',
-        rating: player.rating,
-        ready: player.ready,
-        isMe: player.isMe,
-        kickAvailableAt
-      };
-    });
-    if (players.length > count) throw protocolError();
-    return { players, count, readyCount, raidDeleted: data.raidDeleted };
+    return normalizeRaidPlayers(data, { requirePlayerIds: true });
   }
 
   async startHostedLobby(id, { signal } = {}) {
@@ -388,27 +408,7 @@ export class CliRaidNowAdapter {
 
   async listRaidPlayers(id, { signal } = {}) {
     const data = await this.#run(['raid', 'players', '--raid-id', String(id)], { signal });
-    this.#assertObject(data);
-    assertObjectArray(data.players);
-    assertBoolean(data.raidDeleted);
-    return {
-      players: data.players.map((player) => {
-        assertBoolean(player.ready);
-        assertBoolean(player.isMe);
-        return {
-          id: player.id,
-          trainerName: player.trainerName,
-          level: player.level,
-          countryCode: player.country,
-          rating: player.rating,
-          ready: player.ready ? 1 : 0,
-          isMe: player.isMe
-        };
-      }),
-      count: data.count,
-      readyCount: data.readyCount,
-      raidDeleted: data.raidDeleted
-    };
+    return normalizeRaidPlayers(data);
   }
 
   async markRaidReady(id, { signal } = {}) {

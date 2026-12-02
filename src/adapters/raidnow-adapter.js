@@ -281,13 +281,14 @@ export class RaidNowAdapter {
     }, { signal });
     if (response?.status === 'error') throw new Error(response.text || 'Raid NOW rejected the player list request.');
     const players = (response?.list ?? []).map((player) => ({
-      id: player.rplc_id,
+      id: player.rplc_id == null ? '' : String(player.rplc_id),
       trainerName: player.rplc_tid,
       level: Number(player.rplc_level || 0),
       countryCode: normalizePlayerCountry(player.rplc_country_code, player.rplc_lang),
       rating: normalizeGuestRating(player.evaluatescore_guest, player.pc_raid_evaluate_score_guest),
-      ready: Number(player.rplc_ready || 0),
-      isMe: Number(player.my || 0) === 1
+      ready: Number(player.rplc_ready || 0) === 1,
+      isMe: Number(player.my || 0) === 1,
+      kickAvailableAt: null
     }));
     return {
       players,

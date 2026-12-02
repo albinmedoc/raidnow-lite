@@ -250,7 +250,10 @@ test('loads player levels and bounded Raid NOW guest ratings in an active raid',
   assert.equal(result.players[0].level, 50);
   assert.equal(result.players[0].countryCode, 'se');
   assert.equal(result.players[0].rating, 5);
+  assert.equal(result.players[0].id, '');
+  assert.equal(result.players[0].ready, false);
   assert.equal(result.players[0].isMe, true);
+  assert.equal(result.players[0].kickAvailableAt, null);
   assert.equal(result.players[1].rating, 0);
   assert.equal(result.players[1].countryCode, 'jp');
   assert.equal(result.players[2].rating, 4);

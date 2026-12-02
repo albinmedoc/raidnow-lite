@@ -66,6 +66,7 @@ export class MockRaidNowAdapter {
     const raid = this.#raids.find((item) => String(item.rpl_id) === String(id));
     if (!raid) return { status: 'error', text: 'Raid not found.' };
     raid.join = 1;
+    raid.endsAt = new Date(Date.now() + 5 * 60_000).toISOString();
     return { status: 'success', data: structuredClone(raid) };
   }
 
@@ -82,6 +83,7 @@ export class MockRaidNowAdapter {
     if (this.#polls < this.#matchAfterPolls) return { status: 'success', rpllm_status: 1, list: [] };
     const raid = this.#matchingRaid();
     raid.join = 1;
+    raid.endsAt = new Date(Date.now() + 5 * 60_000).toISOString();
     this.#active = false;
     return { status: 'success', rpllm_status: 2, rpllm_rpl_id: raid.rpl_id, pokemon: raid.rpl_pokemon, list: [] };
   }
@@ -104,9 +106,9 @@ export class MockRaidNowAdapter {
     if (!raid) return { players: [], count: 0, readyCount: 0, raidDeleted: true };
     return {
       players: [
-        { id: 'demo-player-1', trainerName: 'DemoTrainer', level: 50, countryCode: 'se', rating: 5, ready: 1, isMe: true },
-        { id: 'demo-player-2', trainerName: 'RaidFriend', level: 47, countryCode: 'de', rating: 4, ready: 0, isMe: false },
-        { id: 'demo-player-3', trainerName: 'NewTrainer', level: 41, countryCode: 'jp', rating: 0, ready: 0, isMe: false }
+        { id: 'demo-player-1', trainerName: 'DemoTrainer', level: 50, countryCode: 'se', rating: 5, ready: true, isMe: true, kickAvailableAt: null },
+        { id: 'demo-player-2', trainerName: 'RaidFriend', level: 47, countryCode: 'de', rating: 4, ready: false, isMe: false, kickAvailableAt: null },
+        { id: 'demo-player-3', trainerName: 'NewTrainer', level: 41, countryCode: 'jp', rating: 0, ready: false, isMe: false, kickAvailableAt: null }
       ],
       count: 3,
       readyCount: 1,
