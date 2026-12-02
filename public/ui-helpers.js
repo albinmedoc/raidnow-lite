@@ -85,7 +85,7 @@ export function hostedPlayerKickPresentation(kickAvailableAt, nowMs = Date.now()
   if (!countdown) return null;
   return {
     secondsRemaining: countdown.secondsRemaining,
-    text: countdown.text,
+    text: `${countdown.secondsRemaining}s`,
     kickable: countdown.expired
   };
 }

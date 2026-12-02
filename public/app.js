@@ -176,9 +176,11 @@ function visibleBosses() {
 
 function appendShadowBadge(container, boss) {
   if (boss.shadow !== true) return;
-  const badge = document.createElement('span');
-  badge.className = 'shadow-badge';
-  badge.textContent = 'Shadow';
+  const badge = document.createElement('img');
+  badge.className = 'shadow-icon';
+  badge.src = '/icons/shadow.svg';
+  badge.alt = 'Shadow';
+  badge.title = 'Shadow Pokémon';
   container.append(badge);
 }
 
@@ -338,12 +340,14 @@ function renderHostedPlayerCountdowns() {
     if (!countdown || !kick) continue;
     if (!presentation) {
       countdown.setAttribute('aria-live', 'off');
-      countdown.textContent = 'Kicktid saknas';
+      countdown.setAttribute('aria-label', 'Kicktid saknas');
+      countdown.textContent = '—';
       kick.disabled = true;
       continue;
     }
     countdown.setAttribute('aria-live', presentation.kickable ? 'polite' : 'off');
-    countdown.textContent = presentation.kickable ? 'Kan kickas nu' : `Kan kickas om ${presentation.text}`;
+    countdown.setAttribute('aria-label', presentation.kickable ? 'Kan kickas nu' : `Kan kickas om ${presentation.secondsRemaining} sekunder`);
+    countdown.textContent = presentation.text;
     kick.disabled = row.dataset.kickAllowed !== 'true' || !presentation.kickable;
   }
 }
@@ -374,7 +378,6 @@ function renderHostedLobby(status) {
     ? status.started === true ? 'Raiden är markerad som startad.' : `Lobby ${status.raidId} är öppen.`
     : unknown ? 'En tidigare åtgärd kunde inte bekräftas. Kontrollera Raid NOW innan du glömmer tillståndet lokalt.'
       : pending ? 'Lobbyåtgärden pågår.' : 'Skapa en lobby och hantera gäster här.';
-  renderHostedLobbyCountdown();
   $('#hostLobbyDetails').classList.toggle('hidden', !active);
   $('#hostLobbyCount').textContent = String(status.count ?? 0);
   $('#hostLobbyReadyCount').textContent = String(status.readyCount ?? 0);
@@ -418,6 +421,7 @@ function renderHostedLobby(status) {
       row.append(kick); players.append(row);
     }
   }
+  renderHostedLobbyCountdown();
   updateControls();
   const isLocked = status.state !== 'none';
   if (wasLocked !== isLocked) renderRaids();

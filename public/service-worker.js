@@ -1,4 +1,4 @@
-const CACHE_NAME = 'raidnow-shell-v28';
+const CACHE_NAME = 'raidnow-shell-v29';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -15,7 +15,8 @@ const SHELL_ASSETS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/apple-touch-icon.png',
-  '/icons/dynamax.svg'
+  '/icons/dynamax.svg',
+  '/icons/shadow.svg'
 ];
 
 self.addEventListener('install', (event) => {
