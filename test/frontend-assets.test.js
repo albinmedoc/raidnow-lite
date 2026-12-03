@@ -194,8 +194,8 @@ test('raid search cards visibly identify Shadow Pokemon', async () => {
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v33/);
-  assert.doesNotMatch(source, /raidnow-shell-v32/);
+  assert.match(source, /raidnow-shell-v34/);
+  assert.doesNotMatch(source, /raidnow-shell-v33/);
   assert.match(source, /const SHELL_ASSETS = \[/);
   assert.match(source, /'\/utc-instant\.js'/);
   assert.match(source, /'\/hosted-friend-storage\.js'/);
@@ -300,29 +300,27 @@ test('boss cards show shiny eligibility and available hundo CP values', async ()
   assert.match(css, /\.boss-cp/);
 });
 
-test('hosted player details stay semantic beside a native browser-local friend toggle', async () => {
+test('hosted player identity is a native browser-local friend toggle without visible button chrome', async () => {
   const [source, css] = await Promise.all([asset('app.js'), asset('styles.css')]);
   assert.match(source, /from '\.\/hosted-friend-storage\.js'/);
-  assert.doesNotMatch(source, /identity\.setAttribute\('role', 'button'\)/);
   assert.doesNotMatch(source, /identity\.setAttribute\('aria-label'/);
-  assert.doesNotMatch(source, /identity\.setAttribute\('aria-pressed'/);
   assert.doesNotMatch(source, /identity\.tabIndex|identity\.setAttribute\('tabindex'/);
   assert.doesNotMatch(source, /friendMarkKeyAction|identity\.addEventListener\('keydown'/);
-  assert.match(source, /document\.createElement\('button'\)/);
-  assert.match(source, /friendButton\.type = 'button'/);
-  assert.match(source, /friendButton\.setAttribute\('aria-pressed', friendPresentation\.ariaPressed\)/);
-  assert.match(source, /event\.stopPropagation\(\)/);
+  assert.match(source, /const identity = document\.createElement\('button'\)/);
+  assert.match(source, /identity\.type = 'button'/);
+  assert.match(source, /identity\.setAttribute\('aria-pressed', friendPresentation\.ariaPressed\)/);
+  assert.match(source, /friendState\.className = 'host-player-friend-state sr-only'/);
   assert.match(source, /toggleHostedFriendMark\(localStorage, state\.hostedFriendRaidId, player\.id\)/);
   assert.match(source, /badgeText/);
   const playerRow = source.slice(source.indexOf('function createLobbyPlayerRow'), source.indexOf('function renderHostedPlayerCountdowns'));
   const kickHandler = playerRow.slice(playerRow.indexOf("kick.addEventListener('click'"));
   assert.doesNotMatch(kickHandler, /toggleHostedFriendMark|toggleFriendMark/);
   assert.match(css, /\.host-player-row\.friend-request-sent\{/);
-  assert.match(css, /\.host-player-friend-control\{/);
+  assert.match(css, /\.lobby-player-identity\{/);
+  assert.match(css, /\.lobby-player-identity:focus-visible\{/);
+  assert.match(css, /\.sr-only\{/);
   assert.match(css, /\.host-player-row>button\[data-host-kick\]\{/);
-  assert.doesNotMatch(css, /\.host-player-row button\{/);
-  assert.doesNotMatch(css, /\.host-player-row button\{[^}]*width:100%/);
-  assert.match(css, /@media\(max-width:390px\)[\s\S]*?\.host-player-friend-control,\.host-player-row>button\[data-host-kick\]\{[^}]*width:100%/);
+  assert.match(css, /@media\(max-width:390px\)[\s\S]*?\.lobby-player-identity,\.host-player-row>button\[data-host-kick\]\{[^}]*width:100%/);
 });
 
 test('browser app loads the full catalog and owns selection/reset lifecycle locally', async () => {

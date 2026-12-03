@@ -154,32 +154,31 @@ function hostedPlayer() {
   return { id: 'guest-1', trainerName: 'DemoGuest', canKick: true, kickAvailableAt: '2026-12-03T12:00:00.000Z' };
 }
 
-test('hosted player details stay ordinary accessible content beside a native friend toggle', async () => {
+test('hosted player identity is one native friend toggle without a visible extra control', async () => {
   const createLobbyPlayerRow = await loadCreateLobbyPlayerRow();
   const row = createLobbyPlayerRow(hostedPlayer(), { hosted: true, kickAllowed: true, onFriendToggle: () => true });
   const identity = row.querySelector('.lobby-player-identity');
-  const friendButton = row.querySelector('button.host-player-friend-control');
+  const friendState = row.querySelector('.host-player-friend-state');
   const countdown = row.querySelector('.host-player-kick-countdown');
 
   assert.ok(identity);
+  assert.equal(identity.tagName, 'BUTTON');
+  assert.equal(identity.type, 'button');
   assert.equal(identity.getAttribute('role'), null);
   assert.equal(identity.getAttribute('aria-label'), null);
-  assert.equal(identity.getAttribute('aria-pressed'), null);
+  assert.equal(identity.getAttribute('aria-pressed'), 'false');
   assert.equal(identity.hasAttribute('tabindex'), false);
   assert.match(identity.innerText, /DemoGuest/);
   assert.match(identity.innerText, /TL 47/);
   assert.match(identity.innerText, /4★/);
+  assert.ok(friendState);
+  assert.match(friendState.innerText, /Markera vänförfrågan/);
   assert.ok(countdown);
   assert.equal(countdown.getAttribute('role'), 'status');
-
-  assert.ok(friendButton);
-  assert.equal(friendButton.tagName, 'BUTTON');
-  assert.equal(friendButton.type, 'button');
-  assert.equal(friendButton.getAttribute('aria-pressed'), 'false');
-  assert.match(friendButton.innerText, /Markera vänförfrågan/);
+  assert.equal(row.querySelector('button.host-player-friend-control'), null);
 });
 
-test('hosted friend controls toggle once per pointer or native keyboard activation and Kicka never toggles', async () => {
+test('hosted player toggle activates once per pointer or native keyboard activation and Kicka never toggles', async () => {
   const createLobbyPlayerRow = await loadCreateLobbyPlayerRow();
   let toggles = 0;
   let marked = false;
@@ -195,18 +194,15 @@ test('hosted friend controls toggle once per pointer or native keyboard activati
     onKick: () => { kicks += 1; }
   });
   const identity = row.querySelector('.lobby-player-identity');
-  const friendButton = row.querySelector('button.host-player-friend-control');
   const kickButton = row.querySelector('button[data-host-kick]');
 
   identity.click();
   assert.equal(toggles, 1);
-  friendButton.click();
+  identity.press('Enter');
   assert.equal(toggles, 2);
-  friendButton.press('Enter');
+  identity.press(' ');
   assert.equal(toggles, 3);
-  friendButton.press(' ');
-  assert.equal(toggles, 4);
   kickButton.click();
-  assert.equal(toggles, 4);
+  assert.equal(toggles, 3);
   assert.equal(kicks, 1);
 });

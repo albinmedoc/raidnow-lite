@@ -1,4 +1,4 @@
-const CACHE_NAME = 'raidnow-shell-v33';
+const CACHE_NAME = 'raidnow-shell-v34';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

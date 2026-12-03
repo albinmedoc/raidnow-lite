@@ -349,7 +349,7 @@ function createLobbyPlayerRow(player, { hosted = false, kickAllowed = false, fri
   const row = document.createElement(hosted ? 'article' : 'div');
   row.className = hosted ? 'host-player-row' : 'player-row';
 
-  const name = document.createElement('div');
+  const name = document.createElement(hosted ? 'span' : 'div');
   name.className = 'player-name';
   const trainerName = document.createElement('strong');
   trainerName.className = hosted ? 'host-player-name' : '';
@@ -399,27 +399,23 @@ function createLobbyPlayerRow(player, { hosted = false, kickAllowed = false, fri
   countdown.setAttribute('role', 'status');
   countdown.setAttribute('aria-live', 'off');
   countdown.setAttribute('aria-atomic', 'true');
-  const identity = document.createElement('div');
+  const identity = document.createElement('button');
+  identity.type = 'button';
   identity.className = 'lobby-player-identity';
-  const friendButton = document.createElement('button');
-  friendButton.type = 'button';
-  friendButton.className = 'host-player-friend-control';
+  const friendState = document.createElement('span');
+  friendState.className = 'host-player-friend-state sr-only';
   const renderFriendMark = (marked) => {
     const friendPresentation = friendMarkPresentation(marked);
     row.classList.toggle('friend-request-sent', friendPresentation.marked);
-    friendButton.setAttribute('aria-pressed', friendPresentation.ariaPressed);
-    friendButton.textContent = friendPresentation.badgeText;
+    identity.setAttribute('aria-pressed', friendPresentation.ariaPressed);
+    friendState.textContent = friendPresentation.badgeText;
   };
   const toggleFriendMark = () => {
     if (typeof onFriendToggle !== 'function') return;
     renderFriendMark(onFriendToggle({ player }) === true);
   };
   identity.addEventListener('click', toggleFriendMark);
-  friendButton.addEventListener('click', (event) => {
-    event.stopPropagation();
-    toggleFriendMark();
-  });
-  identity.append(name, meta, countdown, friendButton);
+  identity.append(name, meta, countdown, friendState);
   renderFriendMark(friendMarked);
   row.append(identity);
 
