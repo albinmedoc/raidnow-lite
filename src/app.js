@@ -20,7 +20,8 @@ const MUTATION_ROUTES = new Set([
   'POST /api/autojoin/start', 'POST /api/autojoin/stop',
   'POST /api/autojoin/abandon',
   'POST /api/hosted-lobby', 'POST /api/hosted-lobby/start',
-  'POST /api/hosted-lobby/kick', 'POST /api/hosted-lobby/close', 'POST /api/hosted-lobby/abandon',
+  'POST /api/hosted-lobby/reopen', 'POST /api/hosted-lobby/kick',
+  'POST /api/hosted-lobby/close', 'POST /api/hosted-lobby/abandon',
   'POST /api/active-raid/ready', 'POST /api/active-raid/leave', 'POST /api/session/reset',
   'POST /api/push/subscriptions', 'DELETE /api/push/subscriptions'
 ]);
@@ -39,6 +40,7 @@ const STATEFUL_API_METHODS = new Map([
   ['/api/autojoin/abandon', new Set(['POST'])],
   ['/api/hosted-lobby', new Set(['GET', 'POST'])],
   ['/api/hosted-lobby/start', new Set(['POST'])],
+  ['/api/hosted-lobby/reopen', new Set(['POST'])],
   ['/api/hosted-lobby/kick', new Set(['POST'])],
   ['/api/hosted-lobby/close', new Set(['POST'])],
   ['/api/hosted-lobby/abandon', new Set(['POST'])],
@@ -121,11 +123,9 @@ function normalizeHostedLobbyInput(input, bosses, nowMs) {
   const timeRemaining = String(input.timeRemaining ?? '');
   const boss = bosses.find((entry) => entry?.pokemon === String(input.pokemonId ?? ''));
   const remainingSeconds = HOST_TIME_REMAINING_SECONDS.get(timeRemaining);
-  const value = {
-    startDate: hostedStartDate(timeRemaining, nowMs),
-    endsAt: Number.isFinite(remainingSeconds) ? new Date(nowMs + remainingSeconds * 1_000).toISOString() : '',
+  const template = {
+    timeRemaining,
     pokemonId: String(input.pokemonId ?? ''),
-    pokemonName: String(boss?.displayName || input.pokemonId || '').slice(0, 256),
     currentWeather: String(input.currentWeather ?? ''),
     gymColor: String(input.gymColor ?? ''),
     passType: String(input.passType ?? ''),
@@ -137,6 +137,23 @@ function normalizeHostedLobbyInput(input, bosses, nowMs) {
     invitationOnly: input.invitationOnly,
     hot: input.hot,
     megaPokemonEntry: input.megaPokemonEntry
+  };
+  const value = {
+    startDate: hostedStartDate(timeRemaining, nowMs),
+    endsAt: Number.isFinite(remainingSeconds) ? new Date(nowMs + remainingSeconds * 1_000).toISOString() : '',
+    pokemonId: template.pokemonId,
+    pokemonName: String(boss?.displayName || input.pokemonId || '').slice(0, 256),
+    currentWeather: template.currentWeather,
+    gymColor: template.gymColor,
+    passType: template.passType,
+    maxUsers: template.maxUsers,
+    weatherBoosted: template.weatherBoosted,
+    guestLevel: template.guestLevel,
+    guestRating: template.guestRating,
+    private: template.private,
+    invitationOnly: template.invitationOnly,
+    hot: template.hot,
+    megaPokemonEntry: template.megaPokemonEntry
   };
   const weather = new Set(['unknown', 'sunny', 'clear-night', 'partly-cloudy', 'partly-cloudy-night', 'cloudy', 'rain', 'snow', 'windy', 'fog']);
   const colors = new Set(['neutral', 'valor', 'mystic', 'instinct']);
@@ -153,7 +170,7 @@ function normalizeHostedLobbyInput(input, bosses, nowMs) {
     && [5, 40, 50, 60, 70].includes(value.guestLevel) && ratings.has(value.guestRating)
     && booleans.every((key) => typeof value[key] === 'boolean');
   if (!valid) throw new HttpError(400, 'Invalid hosted lobby settings.');
-  return { profile, input: value };
+  return { profile, input: value, template };
 }
 
 function isValidHostedStartDate(value) {
@@ -390,6 +407,27 @@ export function createApp({ adapter, store, sessionManager = null, pushNotifier 
           if (!['idle', 'stopped', 'error'].includes(worker.status().state)) return sendJson(response, 409, { message: 'Stop Auto Join before hosting a lobby.' });
           const status = await hostedLobby.create(normalized);
           return sendJson(response, status.state === 'active' ? 201 : 202, status);
+        });
+      }
+      if (request.method === 'POST' && url.pathname === '/api/hosted-lobby/reopen') {
+        return await withWorkflowStartGate(context, async () => {
+          if (restoreLocked) return sendJson(response, 409, { message: restoreFailure.error });
+          if (!['idle', 'stopped', 'error'].includes(worker.status().state)) return sendJson(response, 409, { message: 'Stop Auto Join before reopening a lobby.' });
+          if (!activeAdapter.listCurrentRaidBosses) return sendJson(response, 501, { message: 'Hosted lobbies are unavailable in this mode.' });
+          const body = await readJson(request, maxBodyBytes);
+          if (!body || typeof body !== 'object' || Array.isArray(body)
+            || Object.keys(body).some((key) => key !== 'profile')) {
+            return sendJson(response, 400, { message: 'Only profile may be supplied when reopening a lobby.' });
+          }
+          if (!['idle', 'stopped', 'error'].includes(worker.status().state)) return sendJson(response, 409, { message: 'Stop Auto Join before reopening a lobby.' });
+          const status = await hostedLobby.reopen({
+            prepare: async (savedTemplate) => {
+              const bosses = await activeAdapter.listCurrentRaidBosses();
+              const capturedNow = now();
+              return normalizeHostedLobbyInput({ profile: body.profile, ...savedTemplate }, bosses, capturedNow);
+            }
+          });
+          return sendJson(response, status.state === 'active' && !status.uncertainOperation ? 201 : 202, status);
         });
       }
       if (request.method === 'POST' && url.pathname === '/api/hosted-lobby/start') {

@@ -85,6 +85,24 @@ export function hostedLobbyCountdownPresentation(endsAt, nowMs = Date.now()) {
   };
 }
 
+export function hostedLobbyExpiryPresentation(status, countdown, mutationBusy = false) {
+  if (status?.state !== 'active' || !countdown) {
+    return { mode: 'hidden', countdownText: null, statusText: null };
+  }
+  if (!countdown.expired) {
+    return {
+      mode: 'countdown',
+      countdownText: countdown.text,
+      statusText: status.started === true ? 'Raiden är markerad som startad.' : `Lobby ${status.raidId} är öppen.`
+    };
+  }
+  return {
+    mode: !mutationBusy && status.canReopenWhenExpired === true ? 'reopen' : 'expired',
+    countdownText: null,
+    statusText: 'Tiden är slut, men lobbyn är kvar tills du stänger eller öppnar den igen.'
+  };
+}
+
 export function hostedPlayerKickPresentation(kickAvailableAt, nowMs = Date.now()) {
   const countdown = deadlineCountdownPresentation(kickAvailableAt, nowMs);
   if (!countdown) return null;

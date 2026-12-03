@@ -11,6 +11,7 @@ export class MockRaidNowAdapter {
   #selection = null;
   #active = false;
   #hostedLobby = null;
+  #hostedLobbySequence = 0;
 
   constructor({ matchAfterPolls = 3, raids = SAMPLE_RAIDS } = {}) {
     this.#matchAfterPolls = matchAfterPolls;
@@ -29,8 +30,9 @@ export class MockRaidNowAdapter {
   }
 
   async createHostedLobby(input) {
+    this.#hostedLobbySequence += 1;
     this.#hostedLobby = {
-      id: 'demo-host-1', pokemonId: input.pokemonId, started: false, deleted: false,
+      id: `demo-host-${this.#hostedLobbySequence}`, pokemonId: input.pokemonId, started: false, deleted: false,
       players: [{ id: 'demo-host-guest-1', trainerName: 'DemoGuest', level: 44, countryCode: 'jp', rating: 0, ready: false, isMe: false, kickAvailableAt: new Date(Date.now() + 81_000).toISOString() }]
     };
     return { raidId: this.#hostedLobby.id };

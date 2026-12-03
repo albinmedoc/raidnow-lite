@@ -308,6 +308,342 @@ test('creates and manages one durable hosted lobby using only the session-owned 
   } finally { await close(app); }
 });
 
+test('reopens an expired hosted lobby with saved settings and fresh production-shaped adapter input', async () => {
+  let nowMs = Date.UTC(2026, 10, 27, 12, 30, 15);
+  let createCalls = 0;
+  const calls = [];
+  const adapter = {
+    async listCurrentRaidBosses() {
+      calls.push(['bosses']);
+      return [{ rank: '1', pokemon: '25', displayName: 'Pikachu', image: '' }];
+    },
+    async createHostedLobby(hostInput, profile) {
+      createCalls += 1;
+      calls.push(['create', structuredClone(hostInput), structuredClone(profile)]);
+      return { raidId: createCalls === 1 ? 'raid-old' : 'raid-new' };
+    },
+    async closeHostedLobby(raidId) {
+      calls.push(['close', raidId]);
+      return { closed: true };
+    }
+  };
+  const app = await startTestApp(adapter, { liveWrites: true, now: () => nowMs });
+  const profile = { trainerName: 'Albin123', trainerCode: '123456789012', level: 50, countryCode: 'se' };
+  const settings = {
+    profile,
+    timeRemaining: 'under-five', pokemonId: '25', currentWeather: 'cloudy',
+    gymColor: 'mystic', passType: 'remote', maxUsers: 5, weatherBoosted: false,
+    guestLevel: 40, guestRating: '4', private: true, invitationOnly: true, hot: true, megaPokemonEntry: false
+  };
+  try {
+    const created = await fetch(`${app.baseUrl}/api/hosted-lobby`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
+    });
+    assert.equal(created.status, 201);
+    const firstInput = calls.find((call) => call[0] === 'create')[1];
+    assert.equal('timeRemaining' in firstInput, false);
+    const createdSnapshot = app.readStore().hostedLobby;
+    assert.deepEqual(createdSnapshot.reopenTemplate, Object.fromEntries(Object.entries(settings).filter(([key]) => key !== 'profile')));
+    assert.equal(JSON.stringify(createdSnapshot.reopenTemplate).includes(profile.trainerCode), false);
+    assert.equal('startDate' in createdSnapshot.reopenTemplate, false);
+    assert.equal('endsAt' in createdSnapshot.reopenTemplate, false);
+
+    nowMs += 5 * 60 * 1_000;
+    const reopened = await fetch(`${app.baseUrl}/api/hosted-lobby/reopen`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profile })
+    });
+
+    assert.equal(reopened.status, 201);
+    const status = await reopened.json();
+    assert.equal(status.raidId, 'raid-new');
+    assert.deepEqual(calls.map((call) => call[0]), ['bosses', 'create', 'bosses', 'close', 'create']);
+    const secondInput = calls.filter((call) => call[0] === 'create')[1][1];
+    assert.equal('timeRemaining' in secondInput, false);
+    assert.deepEqual(
+      Object.fromEntries(Object.entries(secondInput).filter(([key]) => !['startDate', 'endsAt'].includes(key))),
+      Object.fromEntries(Object.entries(firstInput).filter(([key]) => !['startDate', 'endsAt'].includes(key)))
+    );
+    assert.notEqual(secondInput.startDate, firstInput.startDate);
+    assert.notEqual(secondInput.endsAt, firstInput.endsAt);
+    const saved = app.readStore().hostedLobby;
+    assert.deepEqual(saved.reopenTemplate, Object.fromEntries(Object.entries(settings).filter(([key]) => key !== 'profile')));
+    assert.equal(JSON.stringify(saved).includes(profile.trainerCode), false);
+    assert.equal('startDate' in saved.reopenTemplate, false);
+    assert.equal('endsAt' in saved.reopenTemplate, false);
+  } finally { await close(app); }
+});
+
+test('hosted lobby reopen derives its deadline after waiting in the hosted mailbox', async () => {
+  let nowMs = Date.UTC(2026, 10, 27, 12, 30, 15);
+  const startEntered = deferred();
+  const releaseStart = deferred();
+  const createInputs = [];
+  let createCalls = 0;
+  const adapter = {
+    async listCurrentRaidBosses() {
+      return [{ rank: '1', pokemon: '25', displayName: 'Pikachu', image: '' }];
+    },
+    async createHostedLobby(hostInput) {
+      createCalls += 1;
+      createInputs.push(structuredClone(hostInput));
+      return { raidId: createCalls === 1 ? 'raid-old' : 'raid-new' };
+    },
+    async startHostedLobby() {
+      startEntered.resolve();
+      await releaseStart.promise;
+      return { started: true };
+    },
+    async closeHostedLobby() { return { closed: true }; }
+  };
+  const app = await startTestApp(adapter, { liveWrites: true, now: () => nowMs });
+  const profile = { trainerName: 'Albin123', trainerCode: '123456789012', level: 50, countryCode: 'se' };
+  const settings = {
+    profile, timeRemaining: 'under-five', pokemonId: '25', currentWeather: 'cloudy',
+    gymColor: 'mystic', passType: 'remote', maxUsers: 5, weatherBoosted: false,
+    guestLevel: 40, guestRating: '4', private: true, invitationOnly: true, hot: true, megaPokemonEntry: false
+  };
+  try {
+    assert.equal((await fetch(`${app.baseUrl}/api/hosted-lobby`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
+    })).status, 201);
+    nowMs += 5 * 60 * 1_000;
+    const starting = fetch(`${app.baseUrl}/api/hosted-lobby/start`, { method: 'POST' });
+    await startEntered.promise;
+    const reopenReceived = deferred();
+    const observeReopen = (request) => {
+      if (request.url !== '/api/hosted-lobby/reopen') return;
+      app.server.off('request', observeReopen);
+      reopenReceived.resolve();
+    };
+    app.server.on('request', observeReopen);
+    const reopening = fetch(`${app.baseUrl}/api/hosted-lobby/reopen`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profile })
+    });
+    await reopenReceived.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    nowMs += 2 * 60 * 1_000;
+    releaseStart.resolve();
+
+    assert.equal((await starting).status, 200);
+    assert.equal((await reopening).status, 201);
+    assert.equal(createInputs[1].startDate, '2026/11/27 20:57:14');
+    assert.equal(createInputs[1].endsAt, '2026-11-27T12:42:14.000Z');
+  } finally { await close(app); }
+});
+
+test('hosted lobby reopen validates the current catalog after waiting in the hosted mailbox', async () => {
+  let nowMs = Date.UTC(2026, 10, 27, 12, 30, 15);
+  let bossAvailable = true;
+  let createCalls = 0;
+  let closeCalls = 0;
+  const startEntered = deferred();
+  const releaseStart = deferred();
+  const adapter = {
+    async listCurrentRaidBosses() {
+      return bossAvailable ? [{ rank: '1', pokemon: '25', displayName: 'Pikachu', image: '' }] : [];
+    },
+    async createHostedLobby() { createCalls += 1; return { raidId: 'raid-old' }; },
+    async startHostedLobby() {
+      startEntered.resolve();
+      await releaseStart.promise;
+      return { started: true };
+    },
+    async closeHostedLobby() { closeCalls += 1; return { closed: true }; }
+  };
+  const app = await startTestApp(adapter, { liveWrites: true, now: () => nowMs });
+  const profile = { trainerName: 'Albin123', trainerCode: '123456789012', level: 50, countryCode: 'se' };
+  const settings = {
+    profile, timeRemaining: 'under-five', pokemonId: '25', currentWeather: 'cloudy',
+    gymColor: 'mystic', passType: 'remote', maxUsers: 5, weatherBoosted: false,
+    guestLevel: 40, guestRating: '4', private: true, invitationOnly: true, hot: true, megaPokemonEntry: false
+  };
+  try {
+    assert.equal((await fetch(`${app.baseUrl}/api/hosted-lobby`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
+    })).status, 201);
+    nowMs += 5 * 60 * 1_000;
+    const starting = fetch(`${app.baseUrl}/api/hosted-lobby/start`, { method: 'POST' });
+    await startEntered.promise;
+    const reopenReceived = deferred();
+    const observeReopen = (request) => {
+      if (request.url !== '/api/hosted-lobby/reopen') return;
+      app.server.off('request', observeReopen);
+      reopenReceived.resolve();
+    };
+    app.server.on('request', observeReopen);
+    const reopening = fetch(`${app.baseUrl}/api/hosted-lobby/reopen`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profile })
+    });
+    await reopenReceived.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    bossAvailable = false;
+    releaseStart.resolve();
+
+    assert.equal((await starting).status, 200);
+    assert.equal((await reopening).status, 400);
+    assert.equal(closeCalls, 0);
+    assert.equal(createCalls, 1);
+    assert.equal(app.readStore().hostedLobby.lobby.raidId, 'raid-old');
+  } finally { await close(app); }
+});
+
+test('hosted lobby reopen rejects request setting overrides without adapter writes', async () => {
+  let nowMs = Date.UTC(2026, 10, 27, 12, 30, 15);
+  const writes = [];
+  const adapter = {
+    async listCurrentRaidBosses() {
+      return [{ rank: '1', pokemon: '25', displayName: 'Pikachu', image: '' }];
+    },
+    async createHostedLobby() { writes.push('create'); return { raidId: 'raid-old' }; },
+    async closeHostedLobby() { writes.push('close'); return { closed: true }; }
+  };
+  const app = await startTestApp(adapter, { liveWrites: true, now: () => nowMs });
+  const profile = { trainerName: 'Albin123', trainerCode: '123456789012', level: 50, countryCode: 'se' };
+  const settings = {
+    profile, timeRemaining: 'under-five', pokemonId: '25', currentWeather: 'cloudy',
+    gymColor: 'mystic', passType: 'remote', maxUsers: 5, weatherBoosted: false,
+    guestLevel: 40, guestRating: '4', private: true, invitationOnly: true, hot: true, megaPokemonEntry: false
+  };
+  try {
+    assert.equal((await fetch(`${app.baseUrl}/api/hosted-lobby`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
+    })).status, 201);
+    nowMs += 5 * 60 * 1_000;
+
+    const response = await fetch(`${app.baseUrl}/api/hosted-lobby/reopen`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ profile, pokemonId: 'override', hot: false })
+    });
+
+    assert.equal(response.status, 400);
+    assert.deepEqual(writes, ['create']);
+  } finally { await close(app); }
+});
+
+test('hosted lobby reopen validates expiry, profile, and current boss before closing the old lobby', async () => {
+  let nowMs = Date.UTC(2026, 10, 27, 12, 30, 15);
+  let bossAvailable = true;
+  const writes = [];
+  const adapter = {
+    async listCurrentRaidBosses() {
+      return bossAvailable ? [{ rank: '1', pokemon: '25', displayName: 'Pikachu', image: '' }] : [];
+    },
+    async createHostedLobby() { writes.push('create'); return { raidId: 'raid-old' }; },
+    async closeHostedLobby() { writes.push('close'); return { closed: true }; }
+  };
+  const app = await startTestApp(adapter, { liveWrites: true, now: () => nowMs });
+  const profile = { trainerName: 'Albin123', trainerCode: '123456789012', level: 50, countryCode: 'se' };
+  const settings = {
+    profile, timeRemaining: 'under-five', pokemonId: '25', currentWeather: 'cloudy',
+    gymColor: 'mystic', passType: 'remote', maxUsers: 5, weatherBoosted: false,
+    guestLevel: 40, guestRating: '4', private: true, invitationOnly: true, hot: true, megaPokemonEntry: false
+  };
+  const reopen = (body) => fetch(`${app.baseUrl}/api/hosted-lobby/reopen`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+  });
+  try {
+    assert.equal((await fetch(`${app.baseUrl}/api/hosted-lobby`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
+    })).status, 201);
+
+    assert.equal((await reopen({ profile })).status, 409);
+    assert.deepEqual(writes, ['create']);
+
+    nowMs += 5 * 60 * 1_000;
+    bossAvailable = false;
+    assert.equal((await reopen({ profile })).status, 400);
+    assert.deepEqual(writes, ['create']);
+
+    bossAvailable = true;
+    assert.equal((await reopen({ profile: { ...profile, trainerCode: 'invalid' } })).status, 400);
+    assert.deepEqual(writes, ['create']);
+    assert.equal(JSON.stringify(app.readStore()).includes(profile.trainerCode), false);
+  } finally { await close(app); }
+});
+
+test('hosted lobby reopen returns 202 when replacement creation is uncertain after a confirmed close', async () => {
+  let nowMs = Date.UTC(2026, 10, 27, 12, 30, 15);
+  let creates = 0;
+  const writes = [];
+  const adapter = {
+    async listCurrentRaidBosses() {
+      return [{ rank: '1', pokemon: '25', displayName: 'Pikachu', image: '' }];
+    },
+    async createHostedLobby() {
+      creates += 1;
+      writes.push('create');
+      if (creates === 2) {
+        throw new CliCommandError({
+          code: 'WRITE_OUTCOME_UNKNOWN', exitCode: 9, command: 'host create', status: 'unknown', message: 'Unknown.'
+        });
+      }
+      return { raidId: 'raid-old' };
+    },
+    async closeHostedLobby() { writes.push('close'); return { closed: true }; }
+  };
+  const app = await startTestApp(adapter, { liveWrites: true, now: () => nowMs });
+  const profile = { trainerName: 'Albin123', trainerCode: '123456789012', level: 50, countryCode: 'se' };
+  const settings = {
+    profile, timeRemaining: 'under-five', pokemonId: '25', currentWeather: 'cloudy',
+    gymColor: 'mystic', passType: 'remote', maxUsers: 5, weatherBoosted: false,
+    guestLevel: 40, guestRating: '4', private: true, invitationOnly: true, hot: true, megaPokemonEntry: false
+  };
+  try {
+    assert.equal((await fetch(`${app.baseUrl}/api/hosted-lobby`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
+    })).status, 201);
+    nowMs += 5 * 60 * 1_000;
+
+    const response = await fetch(`${app.baseUrl}/api/hosted-lobby/reopen`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profile })
+    });
+
+    assert.equal(response.status, 202);
+    const status = await response.json();
+    assert.equal(status.state, 'unknown');
+    assert.equal(status.uncertainOperation, 'create');
+    assert.deepEqual(writes, ['create', 'close', 'create']);
+  } finally { await close(app); }
+});
+
+test('hosted lobby reopen returns 501 without closing when replacement creation is unavailable', async () => {
+  let nowMs = Date.UTC(2026, 10, 27, 12, 30, 15);
+  let closeCalls = 0;
+  let createCalls = 0;
+  const adapter = {
+    async listCurrentRaidBosses() {
+      return [{ rank: '1', pokemon: '25', displayName: 'Pikachu', image: '' }];
+    },
+    async createHostedLobby() { createCalls += 1; return { raidId: 'raid-old' }; },
+    async closeHostedLobby() { closeCalls += 1; return { closed: true }; }
+  };
+  const app = await startTestApp(adapter, { liveWrites: true, now: () => nowMs });
+  const profile = { trainerName: 'Albin123', trainerCode: '123456789012', level: 50, countryCode: 'se' };
+  const settings = {
+    profile, timeRemaining: 'under-five', pokemonId: '25', currentWeather: 'cloudy',
+    gymColor: 'mystic', passType: 'remote', maxUsers: 5, weatherBoosted: false,
+    guestLevel: 40, guestRating: '4', private: true, invitationOnly: true, hot: true, megaPokemonEntry: false
+  };
+  try {
+    assert.equal((await fetch(`${app.baseUrl}/api/hosted-lobby`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
+    })).status, 201);
+    delete adapter.createHostedLobby;
+    nowMs += 5 * 60 * 1_000;
+
+    const response = await fetch(`${app.baseUrl}/api/hosted-lobby/reopen`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profile })
+    });
+
+    assert.equal(response.status, 501);
+    assert.equal(closeCalls, 0);
+    assert.equal(createCalls, 1);
+    const saved = app.readStore().hostedLobby;
+    assert.equal(saved.lobby.state, 'active');
+    assert.equal(saved.lobby.raidId, 'raid-old');
+  } finally { await close(app); }
+});
+
 test('host create validates profile, current boss and semantic options before adapter writes', async () => {
   let writes = 0;
   const app = await startTestApp({

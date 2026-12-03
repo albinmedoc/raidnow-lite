@@ -26,11 +26,33 @@ function createController(adapter, saved = null, dependencies = {}) {
 
 const profile = { trainerName: 'Albin123', trainerCode: '123456789012', level: 50, countryCode: 'se' };
 const input = {
+  timeRemaining: 'under-five',
   startDate: '2026/11/27 16:23:35', endsAt: '2026-11-27T07:28:34.000Z',
   pokemonId: 'ピカチュウ(太陽の冠)', pokemonName: 'Pikachu', currentWeather: 'cloudy',
   gymColor: 'mystic', passType: 'remote', maxUsers: 5, weatherBoosted: false,
   guestLevel: 5, guestRating: 'all', private: false, invitationOnly: false, hot: true, megaPokemonEntry: false
 };
+const template = {
+  timeRemaining: input.timeRemaining,
+  pokemonId: input.pokemonId,
+  currentWeather: input.currentWeather,
+  gymColor: input.gymColor,
+  passType: input.passType,
+  maxUsers: input.maxUsers,
+  weatherBoosted: input.weatherBoosted,
+  guestLevel: input.guestLevel,
+  guestRating: input.guestRating,
+  private: input.private,
+  invitationOnly: input.invitationOnly,
+  hot: input.hot,
+  megaPokemonEntry: input.megaPokemonEntry
+};
+
+function reopenWith(preparedInput, preparedTemplate = template, preparedProfile = profile) {
+  return {
+    prepare: async () => ({ profile: preparedProfile, input: preparedInput, template: preparedTemplate })
+  };
+}
 
 class FakeClock {
   nowMs = Date.parse('2026-11-27T07:23:35.000Z');
@@ -67,7 +89,7 @@ test('host create persists intent before dispatch and stores only non-secret sum
   });
   await controller.restore(null);
 
-  const creating = controller.create({ profile, input });
+  const creating = controller.create({ profile, input, template });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls, 1);
   assert.equal(read().operation.kind, 'create');
@@ -84,261 +106,532 @@ test('host create persists intent before dispatch and stores only non-secret sum
   assert.equal(read().operation, null);
 });
 
-test('automatically closes a hosted lobby exactly once when its raid countdown expires', async () => {
-  const clock = new FakeClock();
-  const calls = [];
+test('host create persists an explicit canonical template when adapter input omits timeRemaining', async () => {
+  const productionInput = { ...input };
+  delete productionInput.timeRemaining;
   const { controller, read } = createController({
-    async createHostedLobby() { return { raidId: 'raid-9' }; },
-    async closeHostedLobby(raidId) { calls.push(raidId); return { closed: true }; }
-  }, null, {
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout
+    async createHostedLobby(receivedInput) {
+      assert.deepEqual(receivedInput, productionInput);
+      return { raidId: 'raid-9' };
+    }
   });
   await controller.restore(null);
-  await controller.create({ profile, input });
 
-  clock.tick(298_999);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls, []);
-  assert.equal(controller.status().state, 'active');
+  await controller.create({ profile, input: productionInput, template });
 
-  clock.tick(1);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls, ['raid-9']);
-  assert.equal(controller.status().state, 'none');
-  assert.equal(read().lobby.state, 'none');
-
-  clock.tick(60_000);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls, ['raid-9']);
+  assert.deepEqual(read().reopenTemplate, template);
+  assert.equal('trainerCode' in read().reopenTemplate, false);
+  assert.equal('startDate' in read().reopenTemplate, false);
+  assert.equal('endsAt' in read().reopenTemplate, false);
 });
 
-test('shutdown cancels the hosted-lobby expiry timer without closing upstream', async () => {
+test('reopen-at-expiry capability is stable before expiry and fails closed for incomplete or busy state', async () => {
   const clock = new FakeClock();
-  const calls = [];
+  const gate = deferred();
   const { controller } = createController({
     async createHostedLobby() { return { raidId: 'raid-9' }; },
-    async closeHostedLobby(raidId) { calls.push(raidId); return { closed: true }; }
-  }, null, {
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout
-  });
+    async startHostedLobby() { await gate.promise; return { started: true }; }
+  }, null, { now: clock.now });
   await controller.restore(null);
-  await controller.create({ profile, input });
+  await controller.create({ profile, input, template });
 
-  await controller.shutdown();
-  clock.tick(299_000);
+  assert.equal(controller.status().expired, false);
+  assert.equal(controller.status().canReopen, false);
+  assert.equal(controller.status().canReopenWhenExpired, true);
+
+  const starting = controller.start();
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.status().canReopenWhenExpired, false);
+  gate.resolve();
+  await starting;
 
-  assert.deepEqual(calls, []);
-  assert.equal(controller.status().state, 'active');
+  const noTemplate = createController({}, {
+    schemaVersion: 1,
+    lobby: { state: 'active', raidId: 'raid-old', summary: input },
+    started: false, operation: null, uncertain: null, lastError: null, opSequence: 1
+  });
+  await noTemplate.controller.restore(noTemplate.read());
+  assert.equal(noTemplate.controller.status().canReopenWhenExpired, false);
+
+  const uncertain = createController({}, {
+    schemaVersion: 2,
+    lobby: { state: 'active', raidId: 'raid-old', summary: input }, reopenTemplate: template,
+    started: false, operation: null, uncertain: { kind: 'close', raidId: 'raid-old' }, lastError: null, opSequence: 1
+  });
+  await uncertain.controller.restore(uncertain.read());
+  assert.equal(uncertain.controller.status().canReopenWhenExpired, false);
 });
 
-test('expiry waits behind an in-flight hosted operation and then closes once', async () => {
+test('expiry is passive while running, behind another operation, and during shutdown', async () => {
   const clock = new FakeClock();
   const gate = deferred();
   const calls = [];
   const { controller } = createController({
     async createHostedLobby() { return { raidId: 'raid-9' }; },
     async startHostedLobby() { calls.push('start'); await gate.promise; return { started: true }; },
-    async closeHostedLobby() { calls.push('close'); return { closed: true }; }
+    async closeHostedLobby(raidId) { calls.push(raidId); return { closed: true }; }
   }, null, {
     now: clock.now,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout
   });
   await controller.restore(null);
-  await controller.create({ profile, input });
-
+  await controller.create({ profile, input, template });
   const starting = controller.start();
   await new Promise((resolve) => setImmediate(resolve));
   clock.tick(299_000);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, ['start']);
+  assert.equal(controller.status().expired, true);
 
-  gate.resolve();
-  await starting;
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls, ['start', 'close']);
-  assert.equal(controller.status().state, 'none');
-});
-
-test('shutdown cancels an expiry close queued behind an in-flight hosted operation', async () => {
-  const clock = new FakeClock();
-  const gate = deferred();
-  const calls = [];
-  const { controller, read } = createController({
-    async createHostedLobby() { return { raidId: 'raid-9' }; },
-    async startHostedLobby() { calls.push('start'); await gate.promise; return { started: true }; },
-    async closeHostedLobby() { calls.push('close'); return { closed: true }; }
-  }, null, {
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout
-  });
-  await controller.restore(null);
-  await controller.create({ profile, input });
-
-  const starting = controller.start();
-  await new Promise((resolve) => setImmediate(resolve));
-  clock.tick(299_000);
-  await new Promise((resolve) => setImmediate(resolve));
   const shuttingDown = controller.shutdown();
-
   gate.resolve();
   await starting;
   await shuttingDown;
   await new Promise((resolve) => setImmediate(resolve));
-
   assert.deepEqual(calls, ['start']);
   assert.equal(controller.status().state, 'active');
-  assert.equal(read().lobby.state, 'active');
 });
 
-test('expiry retries safely after close intent persistence fails before dispatch', async () => {
-  const clock = new FakeClock();
-  let closeCalls = 0;
-  let failCloseIntent = true;
-  let persisted = null;
-  const controller = new HostedLobbyController({
-    adapter: {
-      async closeHostedLobby() { closeCalls += 1; return { closed: true }; }
-    },
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
-    persist: async (snapshot) => {
-      if (snapshot.operation?.kind === 'close' && failCloseIntent) {
-        failCloseIntent = false;
-        throw new Error('simulated persistence failure');
-      }
-      persisted = structuredClone(snapshot);
-    }
-  });
-  const saved = {
-    schemaVersion: 1,
-    lobby: { state: 'active', raidId: 'raid-restored', summary: input },
-    started: false,
-    operation: null,
-    uncertain: null,
-    closeRetryBlocked: false,
-    lastError: null,
-    opSequence: 4
-  };
-  await controller.restore(saved);
-
-  clock.tick(299_000);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(closeCalls, 0);
-  assert.equal(controller.status().operation, null);
-  assert.equal(persisted.lobby.state, 'active');
-
-  clock.tick(999);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(closeCalls, 0);
-  clock.tick(1);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(closeCalls, 1);
-  assert.equal(controller.status().state, 'none');
-});
-
-test('an uncertain automatic close is not retried blindly after expiry or restart', async () => {
-  const clock = new FakeClock();
-  let calls = 0;
-  const { controller, read } = createController({
-    async createHostedLobby() { return { raidId: 'raid-9' }; },
-    async getHostedLobbyStatus() { return { players: [], count: 0, readyCount: 0, raidDeleted: false }; },
-    async closeHostedLobby() {
-      calls += 1;
-      throw new CliCommandError({ code: 'WRITE_OUTCOME_UNKNOWN', exitCode: 9, command: 'host close', status: 'unknown', message: 'Unknown.' });
-    }
-  }, null, {
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout
-  });
-  await controller.restore(null);
-  await controller.create({ profile, input });
-
-  clock.tick(299_000);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls, 1);
-  assert.equal(controller.status().uncertainOperation, 'close');
-  const uncertainSaved = read();
-
-  await controller.refresh();
-  assert.equal(controller.status().uncertainOperation, null);
-  const reconciledSaved = read();
-  clock.tick(0);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls, 1);
-
-  const restoredAfterRead = createController({ async closeHostedLobby() { calls += 1; } }, reconciledSaved, {
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout
-  });
-  await restoredAfterRead.controller.restore(reconciledSaved);
-  clock.tick(0);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls, 1);
-
-  let manualCalls = 0;
-  const manualRecovery = createController({ async closeHostedLobby() { manualCalls += 1; return { closed: true }; } }, reconciledSaved, {
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout
-  });
-  await manualRecovery.controller.restore(reconciledSaved);
-  await manualRecovery.controller.close();
-  assert.equal(manualCalls, 1);
-  assert.equal(manualRecovery.controller.status().state, 'none');
-
-  clock.tick(60_000);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls, 1);
-
-  const restored = createController({ async closeHostedLobby() { calls += 1; } }, uncertainSaved, {
-    now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout
-  });
-  await restored.controller.restore(uncertainSaved);
-  clock.tick(0);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls, 1);
-  assert.equal(restored.controller.status().uncertainOperation, 'close');
-});
-
-test('restored expired hosted lobby is closed without requiring a browser request', async () => {
+test('restored expired hosted lobby remains active and manually manageable without an automatic close', async () => {
   const clock = new FakeClock();
   const calls = [];
+  clock.nowMs = Date.parse(input.endsAt) + 1;
   const saved = {
     schemaVersion: 1,
     lobby: { state: 'active', raidId: 'raid-restored', summary: input },
-    started: false,
-    operation: null,
-    uncertain: null,
-    lastError: null,
-    opSequence: 4
+    started: true, operation: null, uncertain: null, closeRetryBlocked: true, lastError: null, opSequence: 4
   };
-  clock.nowMs = Date.parse(input.endsAt) + 1;
-  const { controller } = createController({
-    async closeHostedLobby(raidId) { calls.push(raidId); return { closed: true }; }
+  const { controller, read } = createController({
+    async closeHostedLobby(id) { calls.push(id); return { closed: true }; }
   }, saved, {
     now: clock.now,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout
   });
-
   await controller.restore(saved);
-  clock.tick(0);
+  clock.tick(60_000);
   await new Promise((resolve) => setImmediate(resolve));
-
+  assert.deepEqual(calls, []);
+  assert.equal(controller.status().state, 'active');
+  assert.equal(controller.status().expired, true);
+  assert.equal(controller.status().canClose, true);
+  assert.equal(controller.status().canReopen, false);
+  assert.equal(read().schemaVersion, 2);
+  assert.equal(read().reopenTemplate, null);
+  assert.equal('closeRetryBlocked' in read(), false);
+  await controller.close();
   assert.deepEqual(calls, ['raid-restored']);
-  assert.equal(controller.status().state, 'none');
+});
+
+test('reopen serially closes an expired started lobby, persists the close, then creates a replacement', async () => {
+  const clock = new FakeClock();
+  clock.nowMs = Date.parse(input.endsAt) + 1;
+  const calls = [];
+  let createCalls = 0;
+  const { controller, writes, read } = createController({
+    async createHostedLobby(receivedInput, receivedProfile) {
+      createCalls += 1;
+      calls.push(['create', receivedInput, receivedProfile]);
+      return { raidId: createCalls === 1 ? 'raid-9' : 'raid-new' };
+    },
+    async closeHostedLobby(raidId) {
+      calls.push(['close', raidId]);
+      return { closed: true };
+    },
+    async startHostedLobby() { return { started: true }; },
+    async getHostedLobbyStatus() {
+      return { players: [{ id: 'guest-old' }], count: 1, readyCount: 0, raidDeleted: false };
+    }
+  }, null, { now: clock.now });
+  await controller.restore(null);
+  await controller.create({ profile, input, template });
+  await controller.refresh();
+  await controller.start();
+
+  const savedTemplate = controller.getReopenTemplate();
+  assert.deepEqual(savedTemplate, {
+    timeRemaining: input.timeRemaining, pokemonId: input.pokemonId, currentWeather: input.currentWeather,
+    gymColor: input.gymColor, passType: input.passType, guestRating: input.guestRating,
+    maxUsers: input.maxUsers, guestLevel: input.guestLevel, weatherBoosted: input.weatherBoosted,
+    private: input.private, invitationOnly: input.invitationOnly, hot: input.hot, megaPokemonEntry: input.megaPokemonEntry
+  });
+  savedTemplate.pokemonId = 'mutated';
+  assert.equal(controller.getReopenTemplate().pokemonId, input.pokemonId);
+  assert.equal(JSON.stringify(read().reopenTemplate).includes(profile.trainerCode), false);
+  assert.equal('startDate' in read().reopenTemplate, false);
+  assert.equal('endsAt' in read().reopenTemplate, false);
+  assert.equal(controller.status().canReopen, true);
+
+  const replacementInput = { ...input, startDate: '2026/11/27 16:30:00', endsAt: '2026-11-27T07:35:00.000Z' };
+  delete replacementInput.timeRemaining;
+  const status = await controller.reopen(reopenWith(replacementInput, controller.getReopenTemplate()));
+
+  assert.deepEqual(calls.slice(-2).map(([kind, value]) => [kind, kind === 'close' ? value : value.pokemonId]), [
+    ['close', 'raid-9'], ['create', input.pokemonId]
+  ]);
+  const confirmedCloseWrite = writes.find((snapshot, index) => snapshot.lobby.state === 'none' && writes[index + 1]?.operation?.kind === 'create');
+  assert.ok(confirmedCloseWrite);
+  assert.equal(status.state, 'active');
+  assert.equal(status.raidId, 'raid-new');
+  assert.equal(status.started, false);
+  assert.deepEqual(status.players, []);
+  assert.equal(status.summary.endsAt, replacementInput.endsAt);
+  assert.deepEqual(controller.getReopenTemplate(), { ...template, pokemonId: input.pokemonId });
+});
+
+test('reopen rejects before expiry and when a complete saved template is unavailable', async () => {
+  const clock = new FakeClock();
+  const calls = [];
+  const { controller } = createController({
+    async createHostedLobby() { calls.push('create'); return { raidId: 'raid-9' }; },
+    async closeHostedLobby() { calls.push('close'); return { closed: true }; }
+  }, null, { now: clock.now });
+  await controller.restore(null);
+  await controller.create({ profile, input, template });
+  await assert.rejects(() => controller.reopen(reopenWith(input, controller.getReopenTemplate())), (error) => error.status === 409);
+  assert.deepEqual(calls, ['create']);
+
+  const v1 = {
+    schemaVersion: 1, lobby: { state: 'active', raidId: 'raid-old', summary: input }, started: false,
+    operation: null, uncertain: null, lastError: null, opSequence: 1
+  };
+  clock.nowMs = Date.parse(input.endsAt) + 1;
+  const restored = createController({
+    async closeHostedLobby() { calls.push('close'); return { closed: true }; },
+    async createHostedLobby() { calls.push('create-again'); return { raidId: 'raid-new' }; }
+  }, v1, { now: clock.now });
+  await restored.controller.restore(v1);
+  assert.equal(restored.controller.status().canReopen, false);
+  await assert.rejects(() => restored.controller.reopen(reopenWith(input, null)), (error) => error.status === 409);
+  assert.deepEqual(calls, ['create']);
+});
+
+test('schema v2 retains only a complete canonical reopen template without guessing invalid fields', async () => {
+  const base = {
+    schemaVersion: 2, lobby: { state: 'active', raidId: 'raid-old', summary: input }, started: false,
+    operation: null, uncertain: null, lastError: null, opSequence: 1
+  };
+  const validTemplate = {
+    timeRemaining: input.timeRemaining, pokemonId: input.pokemonId, currentWeather: input.currentWeather,
+    gymColor: input.gymColor, passType: input.passType, maxUsers: input.maxUsers,
+    weatherBoosted: input.weatherBoosted, guestLevel: input.guestLevel, guestRating: input.guestRating,
+    private: input.private, invitationOnly: input.invitationOnly, hot: input.hot, megaPokemonEntry: input.megaPokemonEntry
+  };
+  const valid = createController({}, { ...base, reopenTemplate: validTemplate });
+  await valid.controller.restore({ ...base, reopenTemplate: validTemplate });
+  assert.deepEqual(valid.controller.getReopenTemplate(), validTemplate);
+
+  for (const invalidTemplate of [
+    { ...validTemplate, hot: undefined },
+    { ...validTemplate, timeRemaining: 'guessed-bucket' },
+    { ...validTemplate, currentWeather: 'hurricane' },
+    { ...validTemplate, guestLevel: 41 },
+    { ...validTemplate, passType: 'remote', maxUsers: 10 }
+  ]) {
+    const restored = createController({}, { ...base, reopenTemplate: invalidTemplate });
+    await restored.controller.restore({ ...base, reopenTemplate: invalidTemplate });
+    assert.equal(restored.controller.status().state, 'active');
+    assert.equal(restored.controller.getReopenTemplate(), null);
+    assert.equal(restored.controller.status().canReopen, false);
+  }
+});
+
+test('reopen failure boundaries never create before a confirmed close and never restore the old raid after close', async () => {
+  const clock = new FakeClock();
+  clock.nowMs = Date.parse(input.endsAt) + 1;
+  const template = {
+    timeRemaining: input.timeRemaining, pokemonId: input.pokemonId, currentWeather: input.currentWeather,
+    gymColor: input.gymColor, passType: input.passType, maxUsers: input.maxUsers,
+    weatherBoosted: input.weatherBoosted, guestLevel: input.guestLevel, guestRating: input.guestRating,
+    private: input.private, invitationOnly: input.invitationOnly, hot: input.hot, megaPokemonEntry: input.megaPokemonEntry
+  };
+  const saved = {
+    schemaVersion: 2, lobby: { state: 'active', raidId: 'raid-old', summary: input }, reopenTemplate: template,
+    started: true, operation: null, uncertain: null, lastError: null, opSequence: 4
+  };
+  const replacementInput = { ...input, startDate: '2026/11/27 16:30:00', endsAt: '2026-11-27T07:35:00.000Z' };
+
+  for (const certainty of ['definite', 'unknown']) {
+    let closeCalls = 0;
+    let createCalls = 0;
+    const closeFailure = certainty === 'definite'
+      ? new CliCommandError({ code: 'UPSTREAM_REJECTION', exitCode: 7, command: 'host close', status: 'failed', message: 'Rejected.' })
+      : new CliCommandError({ code: 'WRITE_OUTCOME_UNKNOWN', exitCode: 9, command: 'host close', status: 'unknown', message: 'Unknown.' });
+    const { controller } = createController({
+      async closeHostedLobby() { closeCalls += 1; throw closeFailure; },
+      async createHostedLobby() { createCalls += 1; return { raidId: 'raid-new' }; }
+    }, saved, { now: clock.now });
+    await controller.restore(saved);
+    if (certainty === 'definite') {
+      await assert.rejects(() => controller.reopen(reopenWith(replacementInput)), (error) => error.status === 409);
+    } else {
+      const status = await controller.reopen(reopenWith(replacementInput));
+      assert.equal(status.uncertainOperation, 'close');
+    }
+    assert.equal(closeCalls, 1);
+    assert.equal(createCalls, 0);
+    assert.equal(controller.status().raidId, 'raid-old');
+    assert.equal(controller.status().state, 'active');
+  }
+
+  for (const certainty of ['definite', 'unknown']) {
+    let closeCalls = 0;
+    let createCalls = 0;
+    const createFailure = certainty === 'definite'
+      ? new CliCommandError({ code: 'UPSTREAM_REJECTION', exitCode: 7, command: 'host create', status: 'failed', message: 'Rejected.' })
+      : new CliCommandError({ code: 'WRITE_OUTCOME_UNKNOWN', exitCode: 9, command: 'host create', status: 'unknown', message: 'Unknown.' });
+    const { controller } = createController({
+      async closeHostedLobby() { closeCalls += 1; return { closed: true }; },
+      async createHostedLobby() { createCalls += 1; throw createFailure; }
+    }, saved, { now: clock.now });
+    await controller.restore(saved);
+    if (certainty === 'definite') {
+      await assert.rejects(() => controller.reopen(reopenWith(replacementInput)), (error) => error.status === 409);
+      assert.equal(controller.status().state, 'none');
+    } else {
+      const status = await controller.reopen(reopenWith(replacementInput));
+      assert.equal(status.state, 'unknown');
+      assert.equal(status.uncertainOperation, 'create');
+    }
+    assert.equal(closeCalls, 1);
+    assert.equal(createCalls, 1);
+    assert.equal(controller.status().raidId, null);
+    assert.ok(controller.status().error);
+  }
+});
+
+test('reopen restores prior state and dispatches no adapter call when close intent persistence fails', async () => {
+  const clock = new FakeClock();
+  clock.nowMs = Date.parse(input.endsAt) + 1;
+  const template = {
+    timeRemaining: input.timeRemaining, pokemonId: input.pokemonId, currentWeather: input.currentWeather,
+    gymColor: input.gymColor, passType: input.passType, maxUsers: input.maxUsers,
+    weatherBoosted: input.weatherBoosted, guestLevel: input.guestLevel, guestRating: input.guestRating,
+    private: input.private, invitationOnly: input.invitationOnly, hot: input.hot, megaPokemonEntry: input.megaPokemonEntry
+  };
+  const saved = {
+    schemaVersion: 2, lobby: { state: 'active', raidId: 'raid-old', summary: input }, reopenTemplate: template,
+    started: false, operation: null, uncertain: null, lastError: null, opSequence: 4
+  };
+  let restored = false;
+  let calls = 0;
+  let persisted = null;
+  const controller = new HostedLobbyController({
+    adapter: {
+      async closeHostedLobby() { calls += 1; return { closed: true }; },
+      async createHostedLobby() { calls += 1; return { raidId: 'raid-new' }; }
+    },
+    now: clock.now,
+    persist: async (snapshot) => {
+      if (restored && snapshot.operation?.kind === 'close') throw new Error('disk full');
+      persisted = structuredClone(snapshot);
+    }
+  });
+  await controller.restore(saved);
+  restored = true;
+  await assert.rejects(() => controller.reopen(reopenWith({ ...input, endsAt: '2026-11-27T07:35:00.000Z' })), /disk full/);
+  assert.equal(calls, 0);
+  assert.equal(controller.status().state, 'active');
+  assert.equal(controller.status().raidId, 'raid-old');
+  assert.equal(controller.status().operation, null);
+  assert.equal(persisted.lobby.raidId, 'raid-old');
+});
+
+test('confirmed manual close with failed none persistence keeps a conservative live obligation', async () => {
+  const saved = {
+    schemaVersion: 2,
+    lobby: { state: 'active', raidId: 'raid-old', summary: input },
+    reopenTemplate: template,
+    started: true,
+    operation: null,
+    uncertain: null,
+    lastError: null,
+    opSequence: 4
+  };
+  const persistenceError = new Error('disk full');
+  let restored = false;
+  let closeCalls = 0;
+  let createCalls = 0;
+  const controller = new HostedLobbyController({
+    adapter: {
+      async closeHostedLobby(raidId) {
+        closeCalls += 1;
+        assert.equal(raidId, 'raid-old');
+        return { closed: true };
+      },
+      async createHostedLobby() {
+        createCalls += 1;
+        return { raidId: 'raid-new' };
+      }
+    },
+    persist: async (snapshot) => {
+      if (restored && snapshot.lobby.state === 'none') throw persistenceError;
+    }
+  });
+  await controller.restore(saved);
+  restored = true;
+
+  await assert.rejects(() => controller.close(), (error) => error === persistenceError);
+
+  const status = controller.status();
+  assert.equal(closeCalls, 1);
+  assert.equal(status.state, 'unknown');
+  assert.equal(status.raidId, 'raid-old');
+  assert.equal(status.uncertainOperation, 'close');
+  assert.equal(status.operation, null);
+  assert.equal(status.canCreate, false);
+  assert.equal(status.canReopen, false);
+  assert.equal(controller.hasObligation(), true);
+
+  await assert.rejects(
+    () => controller.create({ profile, input, template }),
+    (error) => error.status === 409
+  );
+  assert.equal(createCalls, 0);
+});
+
+test('restart after confirmed reopen close with failed none persistence restores the old raid as unknown', async () => {
+  const clock = new FakeClock();
+  clock.nowMs = Date.parse(input.endsAt) + 1;
+  const saved = {
+    schemaVersion: 2, lobby: { state: 'active', raidId: 'raid-old', summary: input }, reopenTemplate: template,
+    started: true, operation: null, uncertain: null, lastError: null, opSequence: 4
+  };
+  let durable = structuredClone(saved);
+  let closeCalls = 0;
+  let createCalls = 0;
+  const controller = new HostedLobbyController({
+    adapter: {
+      async closeHostedLobby() { closeCalls += 1; return { closed: true }; },
+      async createHostedLobby() { createCalls += 1; return { raidId: 'raid-new' }; }
+    },
+    now: clock.now,
+    persist: async (snapshot) => {
+      if (snapshot.lobby.state === 'none') throw new Error('disk full');
+      durable = structuredClone(snapshot);
+    }
+  });
+  await controller.restore(saved);
+
+  await assert.rejects(
+    () => controller.reopen(reopenWith({ ...input, endsAt: '2026-11-27T07:35:00.000Z' })),
+    /disk full/
+  );
+  assert.equal(closeCalls, 1);
+  assert.equal(createCalls, 0);
+  assert.equal(durable.operation.kind, 'close');
+  const liveStatus = controller.status();
+  assert.equal(liveStatus.state, 'unknown');
+  assert.equal(liveStatus.raidId, 'raid-old');
+  assert.equal(liveStatus.uncertainOperation, 'close');
+  assert.equal(liveStatus.operation, null);
+  assert.equal(liveStatus.canCreate, false);
+  assert.equal(liveStatus.canReopen, false);
+  assert.equal(controller.hasObligation(), true);
+
+  const restored = createController({
+    async closeHostedLobby() { closeCalls += 1; return { closed: true }; },
+    async createHostedLobby() { createCalls += 1; return { raidId: 'raid-new' }; }
+  }, durable, { now: clock.now });
+  await restored.controller.restore(durable);
+
+  const status = restored.controller.status();
+  assert.equal(status.state, 'unknown');
+  assert.equal(status.raidId, 'raid-old');
+  assert.equal(status.uncertainOperation, 'close');
+  assert.equal(status.canReopen, false);
+  assert.equal(status.canClose, false);
+  assert.equal(closeCalls, 1);
+  assert.equal(createCalls, 0);
+});
+
+test('reopen preflights create capability before persisting or closing the active lobby', async () => {
+  const clock = new FakeClock();
+  clock.nowMs = Date.parse(input.endsAt) + 1;
+  const saved = {
+    schemaVersion: 2, lobby: { state: 'active', raidId: 'raid-old', summary: input }, reopenTemplate: template,
+    started: false, operation: null, uncertain: null, lastError: null, opSequence: 4
+  };
+  let closeCalls = 0;
+  const { controller, writes } = createController({
+    async closeHostedLobby() { closeCalls += 1; return { closed: true }; }
+  }, saved, { now: clock.now });
+  await controller.restore(saved);
+  const writesAfterRestore = writes.length;
+
+  await assert.rejects(
+    () => controller.reopen(reopenWith({ ...input, endsAt: '2026-11-27T07:35:00.000Z' })),
+    (error) => error.status === 501 && error.code === 'HOSTED_LOBBY_UNAVAILABLE'
+  );
+  assert.equal(closeCalls, 0);
+  assert.equal(writes.length, writesAfterRestore);
+  assert.equal(controller.status().state, 'active');
+  assert.equal(controller.status().raidId, 'raid-old');
+});
+
+test('reopen prepares inside the mailbox behind an in-flight hosted operation', async () => {
+  const clock = new FakeClock();
+  clock.nowMs = Date.parse(input.endsAt) + 1;
+  const gate = deferred();
+  const calls = [];
+  let createCalls = 0;
+  const { controller } = createController({
+    async createHostedLobby() { createCalls += 1; calls.push('create'); return { raidId: createCalls === 1 ? 'raid-old' : 'raid-new' }; },
+    async startHostedLobby() { calls.push('start'); await gate.promise; return { started: true }; },
+    async closeHostedLobby() { calls.push('close'); return { closed: true }; }
+  }, null, { now: clock.now });
+  await controller.restore(null);
+  await controller.create({ profile, input, template });
+  const starting = controller.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  let prepared = false;
+  const reopening = controller.reopen({
+    prepare: async (savedTemplate) => {
+      prepared = true;
+      assert.deepEqual(savedTemplate, template);
+      savedTemplate.pokemonId = 'mutated-clone';
+      return {
+        profile,
+        input: { ...input, startDate: '2026/11/27 16:30:00', endsAt: '2026-11-27T07:35:00.000Z' },
+        template
+      };
+    }
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ['create', 'start']);
+  assert.equal(prepared, false);
+  gate.resolve();
+  await starting;
+  const status = await reopening;
+  assert.equal(prepared, true);
+  assert.deepEqual(calls, ['create', 'start', 'close', 'create']);
+  assert.equal(status.raidId, 'raid-new');
+  assert.equal(controller.getReopenTemplate().pokemonId, template.pokemonId);
+});
+
+test('reopen preparation failure dispatches no close or create writes', async () => {
+  const clock = new FakeClock();
+  clock.nowMs = Date.parse(input.endsAt) + 1;
+  const writes = [];
+  const saved = {
+    schemaVersion: 2, lobby: { state: 'active', raidId: 'raid-old', summary: input }, reopenTemplate: template,
+    started: false, operation: null, uncertain: null, lastError: null, opSequence: 4
+  };
+  const { controller } = createController({
+    async closeHostedLobby() { writes.push('close'); return { closed: true }; },
+    async createHostedLobby() { writes.push('create'); return { raidId: 'raid-new' }; }
+  }, saved, { now: clock.now });
+  await controller.restore(saved);
+
+  await assert.rejects(
+    () => controller.reopen({ prepare: async () => { throw Object.assign(new Error('Boss removed.'), { status: 400 }); } }),
+    (error) => error.status === 400 && error.message === 'Boss removed.'
+  );
+
+  assert.deepEqual(writes, []);
+  assert.equal(controller.status().state, 'active');
+  assert.equal(controller.status().raidId, 'raid-old');
 });
 
 test('unknown host create is never retried and requires explicit local abandonment', async () => {
@@ -350,7 +643,7 @@ test('unknown host create is never retried and requires explicit local abandonme
     }
   });
   await controller.restore(null);
-  const status = await controller.create({ profile, input });
+  const status = await controller.create({ profile, input, template });
   assert.equal(calls, 1);
   assert.equal(status.state, 'unknown');
   assert.equal(status.uncertainOperation, 'create');
@@ -545,7 +838,7 @@ test('synchronous hosted-lobby adapter failures settle without leaving an in-fli
     createHostedLobby() { throw new Error(`failed for ${profile.trainerCode}`); }
   });
   await controller.restore(null);
-  const status = await controller.create({ profile, input });
+  const status = await controller.create({ profile, input, template });
   assert.equal(status.state, 'unknown');
   assert.equal(read().operation, null);
   assert.equal(JSON.stringify(read()).includes(profile.trainerCode), false);

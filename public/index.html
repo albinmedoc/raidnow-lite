@@ -82,7 +82,13 @@
 
     <section id="hostLobbyPanel" class="host-lobby-panel" aria-live="polite">
       <div class="host-lobby-heading">
-        <div><p class="eyebrow">HOSTA RAID</p><h2 id="hostLobbyTitle">Egen Raid NOW-lobby</h2><p id="hostLobbyStatus" class="muted">Skapa en lobby och hantera gäster här.</p><p id="hostLobbyCountdown" class="host-lobby-countdown hidden" role="timer" aria-live="off">Raiden slutar om <strong>--:--</strong></p></div>
+        <div>
+          <p class="eyebrow">HOSTA RAID</p><h2 id="hostLobbyTitle">Egen Raid NOW-lobby</h2><p id="hostLobbyStatus" class="muted">Skapa en lobby och hantera gäster här.</p>
+          <div class="host-lobby-time-control">
+            <p id="hostLobbyCountdown" class="host-lobby-countdown hidden" role="timer" aria-live="off">Raiden slutar om <strong>--:--</strong></p>
+            <button id="reopenHostedLobby" class="primary hidden" type="button">Öppna igen</button>
+          </div>
+        </div>
         <div class="actions">
           <button id="openHostLobby" class="secondary" type="button">Skapa lobby</button>
           <button id="startHostedRaid" class="primary hidden" type="button">Raiden börjar</button>

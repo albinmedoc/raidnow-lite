@@ -62,6 +62,16 @@ test('mock adapter hosts and manages a deterministic demo lobby', async () => {
   assert.equal((await adapter.getHostedLobbyStatus('demo-host-1')).raidDeleted, true);
 });
 
+test('mock adapter gives a reopened demo lobby a distinct deterministic identity', async () => {
+  const adapter = new MockRaidNowAdapter();
+  assert.deepEqual(await adapter.createHostedLobby({ pokemonId: 'Giratina' }, {}), { raidId: 'demo-host-1' });
+  await adapter.closeHostedLobby('demo-host-1');
+
+  assert.deepEqual(await adapter.createHostedLobby({ pokemonId: 'Giratina' }, {}), { raidId: 'demo-host-2' });
+  assert.equal((await adapter.getHostedLobbyStatus('demo-host-1')).raidDeleted, true);
+  assert.equal((await adapter.getHostedLobbyStatus('demo-host-2')).raidDeleted, false);
+});
+
 test('mock adapter leaves a matched demo raid without upstream writes', async () => {
   const adapter = new MockRaidNowAdapter({ matchAfterPolls: 1 });
   const raid = (await adapter.listRaids())[0];

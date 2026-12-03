@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { access, chmod, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionManager } from '../src/core/session-manager.js';
@@ -1439,6 +1439,118 @@ test('pending push jobs protect a session from capacity eviction', async () => {
       (error) => error.code === 'SESSION_CAPACITY'
     );
   } finally {
+    await manager.shutdown();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('failed confirmed hosted-lobby close persistence retains durable protection and later writes recover', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'raidnow-hosted-close-persistence-'));
+  const cookie = `raidnow_session=${'A'.repeat(43)}`;
+  const secondCookie = `raidnow_session=${'B'.repeat(43)}`;
+  const endsAt = '2026-11-27T07:30:00.000Z';
+  const template = {
+    timeRemaining: 'under-five', pokemonId: '150', currentWeather: 'unknown', gymColor: 'neutral',
+    passType: 'remote', maxUsers: 5, weatherBoosted: false, guestLevel: 40, guestRating: 'all',
+    private: false, invitationOnly: false, hot: false, megaPokemonEntry: false
+  };
+  const hostedLobby = {
+    schemaVersion: 2,
+    lobby: { state: 'active', raidId: 'raid-old', summary: { ...template, pokemonName: 'Mewtwo', startDate: '2026-11-27', endsAt } },
+    reopenTemplate: template,
+    started: false,
+    operation: null,
+    uncertain: null,
+    lastError: null,
+    opSequence: 4
+  };
+  let now = Date.parse(endsAt) + 1;
+  let temporary;
+  let closeCalls = 0;
+  let createCalls = 0;
+  const manager = new SessionManager({
+    rootDir: root,
+    maxContexts: 1,
+    ttlMs: 1,
+    now: () => now,
+    defaults: { account: null, autoJoin: null, hostedLobby },
+    adapterFactory: () => ({
+      async closeHostedLobby(raidId) {
+        closeCalls += 1;
+        assert.equal(raidId, 'raid-old');
+        await mkdir(temporary);
+        return { closed: true };
+      },
+      async createHostedLobby() {
+        createCalls += 1;
+        return { raidId: 'raid-new' };
+      }
+    }),
+    workerFactory: () => ({ status: () => ({ state: 'idle' }), restore: () => false, shutdown() {} })
+  });
+  let restarted;
+  try {
+    const context = await manager.resolve(requestStub(cookie), responseStub());
+    const path = join(root, `${context.sessionKey}.json`);
+    temporary = `${path}.${process.pid}.tmp`;
+
+    await assert.rejects(
+      context.hostedLobby.reopen({
+        prepare: async (savedTemplate) => ({
+          profile: {},
+          template: savedTemplate,
+          input: { ...savedTemplate, pokemonName: 'Mewtwo', startDate: '2026-11-27', endsAt }
+        })
+      }),
+      (error) => error?.code === 'EISDIR'
+    );
+
+    const status = context.hostedLobby.status();
+    assert.equal(closeCalls, 1);
+    assert.equal(createCalls, 0);
+    assert.equal(status.state, 'unknown');
+    assert.equal(status.raidId, 'raid-old');
+    assert.equal(status.operation, null);
+    assert.equal(status.uncertainOperation, 'close');
+    assert.equal(status.canCreate, false);
+    assert.equal(status.canReopen, false);
+    assert.equal(context.store.get().hostedLobby.operation.kind, 'close');
+    assert.equal(context.store.get().hostedLobby.lobby.raidId, 'raid-old');
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).hostedLobby.operation.kind, 'close');
+
+    now += 2;
+    await manager.cleanup();
+    await access(path);
+    await assert.rejects(
+      manager.resolve(requestStub(secondCookie), responseStub()),
+      (error) => error?.code === 'SESSION_CAPACITY'
+    );
+
+    await rm(temporary, { recursive: true });
+    temporary = null;
+    await context.store.update({ recoveryProbe: true });
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).recoveryProbe, true);
+
+    await manager.shutdown();
+    restarted = new SessionManager({
+      rootDir: root,
+      now: () => now,
+      adapterFactory: () => ({
+        async closeHostedLobby() { closeCalls += 1; return { closed: true }; },
+        async createHostedLobby() { createCalls += 1; return { raidId: 'raid-new' }; }
+      }),
+      workerFactory: () => ({ status: () => ({ state: 'idle' }), restore: () => false, shutdown() {} })
+    });
+    await restarted.ready();
+    const restored = await restarted.resolve(requestStub(cookie), responseStub());
+    assert.equal(restored.hostedLobby.status().state, 'unknown');
+    assert.equal(restored.hostedLobby.status().raidId, 'raid-old');
+    assert.equal(restored.hostedLobby.status().uncertainOperation, 'close');
+    assert.equal(closeCalls, 1);
+    assert.equal(createCalls, 0);
+  } finally {
+    if (temporary) await rm(temporary, { recursive: true, force: true });
+    await restarted?.shutdown();
     await manager.shutdown();
     await rm(root, { recursive: true, force: true });
   }

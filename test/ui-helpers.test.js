@@ -9,6 +9,7 @@ import {
   formatLobbyPlayerCount,
   deadlineCountdownPresentation,
   hostedLobbyCountdownPresentation,
+  hostedLobbyExpiryPresentation,
   hostedPlayerKickPresentation,
   lobbyPlayerPresentation,
   serverClockOffset,
@@ -82,6 +83,39 @@ test('hosted lobby countdown uses server clock offset instead of the browser clo
   assert.equal(offset, -300_000);
   assert.equal(hostedLobbyCountdownPresentation('2026-11-27T12:35:14.000Z', clientNow + offset).text, '04:59');
   assert.equal(serverClockOffset('invalid', clientNow), null);
+});
+
+test('hosted lobby expiry presentation crosses from countdown to reopen using one stable status snapshot', () => {
+  const status = { state: 'active', raidId: 'raid-1', canReopen: false, canReopenWhenExpired: true };
+  const oneSecond = hostedLobbyCountdownPresentation('2026-11-27T12:35:14.000Z', Date.parse('2026-11-27T12:35:13.000Z'));
+  assert.deepEqual(hostedLobbyExpiryPresentation(status, oneSecond), {
+    mode: 'countdown',
+    countdownText: '00:01',
+    statusText: 'Lobby raid-1 är öppen.'
+  });
+
+  const zero = hostedLobbyCountdownPresentation('2026-11-27T12:35:14.000Z', Date.parse('2026-11-27T12:35:14.000Z'));
+  assert.deepEqual(hostedLobbyExpiryPresentation(status, zero), {
+    mode: 'reopen',
+    countdownText: null,
+    statusText: 'Tiden är slut, men lobbyn är kvar tills du stänger eller öppnar den igen.'
+  });
+});
+
+test('hosted lobby expiry presentation is passive while a local mutation is busy', () => {
+  const expired = { secondsRemaining: 0, text: '00:00', expired: true };
+  assert.deepEqual(hostedLobbyExpiryPresentation({
+    state: 'active', canReopen: true, canReopenWhenExpired: true
+  }, expired, true), {
+    mode: 'expired',
+    countdownText: null,
+    statusText: 'Tiden är slut, men lobbyn är kvar tills du stänger eller öppnar den igen.'
+  });
+  assert.deepEqual(hostedLobbyExpiryPresentation({ state: 'unknown', canReopenWhenExpired: true }, expired), {
+    mode: 'hidden',
+    countdownText: null,
+    statusText: null
+  });
 });
 
 test('hosted player kick countdown uses the authoritative deadline and becomes kickable at zero', () => {

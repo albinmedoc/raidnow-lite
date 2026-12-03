@@ -29,15 +29,20 @@ export class JsonStore {
   }
 
   async update(patch) {
-    this.#state = { ...this.#state, ...structuredClone(patch) };
-    this.#writeQueue = this.#writeQueue.then(() => this.#persist());
-    await this.#writeQueue;
-    return this.get();
+    const queuedPatch = structuredClone(patch);
+    const task = this.#writeQueue.then(async () => {
+      const candidate = { ...this.#state, ...queuedPatch };
+      await this.#persist(candidate);
+      this.#state = candidate;
+      return this.get();
+    });
+    this.#writeQueue = task.then(() => {}, () => {});
+    return task;
   }
 
-  async #persist() {
+  async #persist(state = this.#state) {
     const temporary = `${this.#path}.${process.pid}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(this.#state, null, 2)}\n`, { mode: 0o600 });
+    await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
     await rename(temporary, this.#path);
   }
 }

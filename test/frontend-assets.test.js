@@ -88,12 +88,12 @@ test('browser periodically reconciles status when an SSE update is missed', asyn
 });
 
 test('hosted lobby UI exposes semantic creation, guest controls and recovery without browser raid ids', async () => {
-  const [html, source, css] = await Promise.all([asset('index.html'), asset('app.js'), asset('styles.css')]);
+  const [html, source, css, helpers] = await Promise.all([asset('index.html'), asset('app.js'), asset('styles.css'), asset('ui-helpers.js')]);
   for (const id of [
     'hostLobbyPanel', 'openHostLobby', 'hostLobbyDialog', 'hostLobbyForm', 'hostPokemon', 'hostPokemonGrid',
     'hostCurrentWeather', 'hostWeatherGrid', 'hostRaidTimeRemaining', 'hostGymColor', 'hostPassType', 'hostMaxUsers', 'hostGuestLevel',
     'hostGuestRating', 'hostWeatherBoosted', 'hostLobbyPlayers', 'startHostedRaid',
-    'closeHostedLobby', 'abandonHostedLobby', 'hostLobbyCountdown'
+    'closeHostedLobby', 'reopenHostedLobby', 'abandonHostedLobby', 'hostLobbyCountdown'
   ]) assert.match(html, new RegExp(`id="${id}"`));
   for (const value of ['neutral', 'valor', 'mystic', 'instinct', 'remote', 'local', 'unknown', 'cloudy', 'all']) {
     assert.match(html, new RegExp(`value="${value}"`));
@@ -114,21 +114,29 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.match(html, /data-host-time="at-least-five"[^>]*tabindex="0"/);
   assert.match(html, /data-host-time="under-five"[^>]*tabindex="-1"/);
   for (const endpoint of [
-    '/api/hosted-lobby', '/api/hosted-lobby/start', '/api/hosted-lobby/kick',
+    '/api/hosted-lobby', '/api/hosted-lobby/start', '/api/hosted-lobby/reopen', '/api/hosted-lobby/kick',
     '/api/hosted-lobby/close', '/api/hosted-lobby/abandon'
   ]) assert.ok(source.includes(endpoint));
+  assert.match(source, /Stäng den nuvarande lobbyn och öppna en ny med samma inställningar\?/);
+  assert.match(source, /mutateHostedLobby\('\/api\/hosted-lobby\/reopen',\s*\{ method: 'POST', body: JSON\.stringify\(\{ profile: state\.profile \}\) \}\)/);
+  assert.doesNotMatch(source, /Tiden är slut · lobbyn avslutas/);
+  assert.match(helpers, /Tiden är slut, men lobbyn är kvar tills du stänger eller öppnar den igen\./);
+  assert.match(source, /reopenHostedLobby/);
   assert.match(source, /body:\s*JSON\.stringify\(\{ guestId \}\)/);
   assert.doesNotMatch(source, /JSON\.stringify\(\{[^}]*raidId[^}]*guestId/);
   assert.match(source, /setInterval\(refreshHostedLobby, 5_000\)/);
   assert.match(source, /createStatusOrdering\(\)/);
   assert.match(source, /hostedLobbyOrdering\.captureRead\(\)/);
   assert.match(source, /hostedLobbyOrdering\.beginMutation\(\)/);
+  assert.match(source, /hostedLobbyOrdering\.beginMutation\(\);\s*renderHostedLobbyCountdown\(\);/);
   assert.match(source, /hostedLobbyOrdering\.applyRead\(startRevision, status, renderHostedLobby\)/);
   assert.match(source, /hostedLobbyOrdering\.finishMutation\(mutationRevision, status, renderHostedLobby\)/);
   assert.match(source, /const current = hostedLobbyOrdering\.finishMutation\(mutationRevision\)/);
+  assert.match(source, /if \(!current\) return \{ stale: true \};\s*renderHostedLobbyCountdown\(\);\s*throw error;/);
   assert.match(source, /if \(!current\) return \{ stale: true \}/);
   assert.match(source, /status\.summary\?\.pokemonName/);
   assert.match(source, /hostedLobbyCountdownPresentation\(state\.hostedLobby\?\.summary\?\.endsAt/);
+  assert.match(source, /hostedLobbyExpiryPresentation\(state\.hostedLobby, countdown, hostedLobbyOrdering\.mutationInFlight\)/);
   assert.match(source, /hostedPlayerKickPresentation\(row\.dataset\.kickAvailableAt/);
   assert.match(source, /data-kick-available-at/);
   assert.doesNotMatch(source, /countdown\.textContent\s*=\s*[^;]*(?:Kan kickas om|Kan kickas nu)/);
@@ -136,6 +144,8 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.match(source, /countdown\.setAttribute\('aria-live', presentation\.kickable \? 'polite' : 'off'\)/);
   const playerCountdownSource = source.slice(source.indexOf('function renderHostedPlayerCountdowns'), source.indexOf('function renderHostedLobbyCountdown'));
   assert.doesNotMatch(playerCountdownSource, /request\(|fetch\(|\/api\//);
+  const lobbyCountdownSource = source.slice(source.indexOf('function renderHostedLobbyCountdown'), source.indexOf('function renderActiveRaidCountdown'));
+  assert.doesNotMatch(lobbyCountdownSource, /request\(|fetch\(|mutateHostedLobby|\/api\//);
   const hostedLobbySource = source.slice(source.indexOf('function renderHostedLobby(status)'), source.indexOf('async function mutateHostedLobby'));
   assert.ok(hostedLobbySource.indexOf('players.replaceChildren()') < hostedLobbySource.lastIndexOf('renderHostedLobbyCountdown()'));
   assert.match(source, /setInterval\(renderHostedLobbyCountdown, 1_000\)/);
@@ -151,6 +161,9 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.match(css, /\.host-pokemon-grid\{/);
   assert.match(css, /\.host-weather-grid\{/);
   assert.match(css, /\.host-lobby-dialog-card\{[^}]*width:auto;[^}]*min-width:0/);
+  assert.match(css, /\.host-lobby-time-control\{[^}]*min-width:0/);
+  assert.match(css, /#reopenHostedLobby\{[^}]*max-width:100%/);
+  assert.match(css, /@media\(max-width:390px\)\{[^}]*\.host-lobby-time-control\{[^}]*width:100%/);
   assert.doesNotMatch(css, /\.host-lobby-dialog-card\{[^}]*width:(?:720px|min\(|calc\()/);
   assert.doesNotMatch(css, /\.host-lobby-dialog-card\{[^}]*(?:max-width:none|overflow-x:hidden)/);
 });
@@ -179,8 +192,8 @@ test('raid search cards visibly identify Shadow Pokemon', async () => {
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v31/);
-  assert.doesNotMatch(source, /raidnow-shell-v30/);
+  assert.match(source, /raidnow-shell-v32/);
+  assert.doesNotMatch(source, /raidnow-shell-v31/);
   assert.match(source, /const SHELL_ASSETS = \[/);
   assert.match(source, /'\/utc-instant\.js'/);
   assert.match(source, /'\/icons\/shadow\.svg'/);

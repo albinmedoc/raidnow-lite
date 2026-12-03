@@ -1,5 +1,5 @@
 import { clearLocalProfile, loadLocalProfile, saveLocalProfile } from './profile-storage.js';
-import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, lobbyPlayerPresentation, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
+import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, hostedLobbyExpiryPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, lobbyPlayerPresentation, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
 import { createTrainerCodeQrController, isValidTrainerCode } from './trainer-code-qr.js';
 import {
   catalogForWorkerView,
@@ -428,13 +428,19 @@ function renderHostedPlayerCountdowns() {
 
 function renderHostedLobbyCountdown() {
   const element = $('#hostLobbyCountdown');
+  const reopen = $('#reopenHostedLobby');
   const countdown = hostedLobbyCountdownPresentation(state.hostedLobby?.summary?.endsAt, Date.now() + state.hostedLobbyClockOffsetMs);
-  const visible = state.hostedLobby?.state === 'active' && countdown;
-  element.classList.toggle('hidden', !visible);
-  if (visible) {
+  const presentation = hostedLobbyExpiryPresentation(state.hostedLobby, countdown, hostedLobbyOrdering.mutationInFlight);
+  element.classList.toggle('hidden', !['countdown', 'expired'].includes(presentation.mode));
+  reopen.classList.toggle('hidden', presentation.mode !== 'reopen');
+  reopen.disabled = presentation.mode !== 'reopen' || hostedLobbyOrdering.mutationInFlight;
+  if (presentation.statusText) $('#hostLobbyStatus').textContent = presentation.statusText;
+  if (presentation.mode === 'countdown') {
     const value = document.createElement('strong');
-    value.textContent = countdown.text;
-    element.replaceChildren(document.createTextNode(countdown.expired ? 'Tiden är slut · lobbyn avslutas ' : 'Raiden slutar om '), value);
+    value.textContent = presentation.countdownText;
+    element.replaceChildren(document.createTextNode('Raiden slutar om '), value);
+  } else if (presentation.mode === 'expired') {
+    element.textContent = 'Tiden är slut';
   }
   renderHostedPlayerCountdowns();
 }
@@ -506,6 +512,7 @@ function renderHostedLobby(status) {
 
 async function mutateHostedLobby(path, options) {
   const mutationRevision = hostedLobbyOrdering.beginMutation();
+  renderHostedLobbyCountdown();
   try {
     const status = await api(path, options);
     hostedLobbyOrdering.finishMutation(mutationRevision, status, renderHostedLobby);
@@ -513,6 +520,7 @@ async function mutateHostedLobby(path, options) {
   } catch (error) {
     const current = hostedLobbyOrdering.finishMutation(mutationRevision);
     if (!current) return { stale: true };
+    renderHostedLobbyCountdown();
     throw error;
   }
 }
@@ -917,6 +925,19 @@ $('#startHostedRaid').addEventListener('click', async () => {
   if (!window.confirm('Markera att raiden börjar? Gäster kan därefter inte hanteras som vanligt.')) return;
   try { await mutateHostedLobby('/api/hosted-lobby/start', { method: 'POST', body: '{}' }); }
   catch (error) { $('#hostLobbyMessage').textContent = error.message; }
+});
+
+$('#reopenHostedLobby').addEventListener('click', async () => {
+  if (!window.confirm('Stäng den nuvarande lobbyn och öppna en ny med samma inställningar?')) return;
+  const button = $('#reopenHostedLobby');
+  button.disabled = true;
+  try {
+    await mutateHostedLobby('/api/hosted-lobby/reopen', { method: 'POST', body: JSON.stringify({ profile: state.profile }) });
+  } catch (error) {
+    $('#hostLobbyMessage').textContent = error.message;
+  } finally {
+    renderHostedLobbyCountdown();
+  }
 });
 
 $('#closeHostedLobby').addEventListener('click', async () => {
