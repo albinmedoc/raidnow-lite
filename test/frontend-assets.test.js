@@ -43,6 +43,7 @@ test('PWA manifest and HTML expose installable Swedish metadata and local icons'
   assert.ok(manifest.icons.some((icon) => icon.sizes === '512x512' && icon.purpose.includes('maskable')));
   assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/);
   assert.match(html, /rel="apple-touch-icon" href="\/icons\/apple-touch-icon\.png"/);
+  assert.match(html, /<link rel="icon" href="\/icons\/icon-192\.png">/);
   for (const image of [icon192, icon512, apple]) assert.deepEqual([...image.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.ok(icon192.length > 1000);
   assert.ok(icon512.length > 1000);
@@ -183,7 +184,8 @@ test('hosted and joined lobby views use one shared player-card renderer', async 
 test('raid search cards visibly identify Shadow Pokemon', async () => {
   const [source, css, icon] = await Promise.all([asset('app.js'), asset('styles.css'), asset('icons/shadow.svg')]);
   assert.match(source, /appendShadowBadge\(top, boss\)/);
-  assert.match(source, /badge\.src = '\/icons\/shadow\.svg'/);
+  assert.match(source, /badge\.src = 'https:\/\/media\.pokemongo-get\.com\/wp-content\/themes\/simplicity2-child\/enraidimg\/ic_shadow_2\.png'/);
+  assert.match(source, /badge\.addEventListener\('error',[\s\S]*?badge\.src = '\/icons\/shadow\.svg'/);
   assert.match(source, /badge\.alt = 'Shadow'/);
   assert.doesNotMatch(source, /badge\.textContent = 'Shadow'/);
   assert.match(css, /\.shadow-icon\{/);
@@ -192,11 +194,13 @@ test('raid search cards visibly identify Shadow Pokemon', async () => {
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v32/);
-  assert.doesNotMatch(source, /raidnow-shell-v31/);
+  assert.match(source, /raidnow-shell-v33/);
+  assert.doesNotMatch(source, /raidnow-shell-v32/);
   assert.match(source, /const SHELL_ASSETS = \[/);
   assert.match(source, /'\/utc-instant\.js'/);
+  assert.match(source, /'\/hosted-friend-storage\.js'/);
   assert.match(source, /'\/icons\/shadow\.svg'/);
+  assert.doesNotMatch(source, /media\.pokemongo-get\.com|shiny_icon\.png/);
   assert.match(source, /request\.method !== 'GET'/);
   assert.match(source, /url\.origin !== self\.location\.origin/);
   assert.match(source, /url\.pathname\.startsWith\('\/api\/'\)/);
@@ -285,11 +289,40 @@ test('boss cards show shiny eligibility and available hundo CP values', async ()
   assert.match(source, /boss\.maxCP20/);
   assert.match(source, /boss\.maxCP25/);
   assert.match(source, /shiny-badge/);
+  assert.match(source, /shiny\.src = 'https:\/\/pokemongo-get\.com\/wp-content\/uploads\/2019\/02\/shiny_icon\.png'/);
+  assert.match(source, /shiny\.alt = 'Shiny tillgänglig'/);
+  assert.match(source, /shiny\.title = 'Shiny tillgänglig'/);
+  assert.match(source, /shiny\.addEventListener\('error',[\s\S]*?shiny\.hidden = true/);
   assert.match(source, /boss-cp/);
   assert.match(source, /Hundo CP utan väderboost/);
   assert.match(source, /Hundo CP med väderboost/);
   assert.match(css, /\.shiny-badge/);
   assert.match(css, /\.boss-cp/);
+});
+
+test('hosted player details stay semantic beside a native browser-local friend toggle', async () => {
+  const [source, css] = await Promise.all([asset('app.js'), asset('styles.css')]);
+  assert.match(source, /from '\.\/hosted-friend-storage\.js'/);
+  assert.doesNotMatch(source, /identity\.setAttribute\('role', 'button'\)/);
+  assert.doesNotMatch(source, /identity\.setAttribute\('aria-label'/);
+  assert.doesNotMatch(source, /identity\.setAttribute\('aria-pressed'/);
+  assert.doesNotMatch(source, /identity\.tabIndex|identity\.setAttribute\('tabindex'/);
+  assert.doesNotMatch(source, /friendMarkKeyAction|identity\.addEventListener\('keydown'/);
+  assert.match(source, /document\.createElement\('button'\)/);
+  assert.match(source, /friendButton\.type = 'button'/);
+  assert.match(source, /friendButton\.setAttribute\('aria-pressed', friendPresentation\.ariaPressed\)/);
+  assert.match(source, /event\.stopPropagation\(\)/);
+  assert.match(source, /toggleHostedFriendMark\(localStorage, state\.hostedFriendRaidId, player\.id\)/);
+  assert.match(source, /badgeText/);
+  const playerRow = source.slice(source.indexOf('function createLobbyPlayerRow'), source.indexOf('function renderHostedPlayerCountdowns'));
+  const kickHandler = playerRow.slice(playerRow.indexOf("kick.addEventListener('click'"));
+  assert.doesNotMatch(kickHandler, /toggleHostedFriendMark|toggleFriendMark/);
+  assert.match(css, /\.host-player-row\.friend-request-sent\{/);
+  assert.match(css, /\.host-player-friend-control\{/);
+  assert.match(css, /\.host-player-row>button\[data-host-kick\]\{/);
+  assert.doesNotMatch(css, /\.host-player-row button\{/);
+  assert.doesNotMatch(css, /\.host-player-row button\{[^}]*width:100%/);
+  assert.match(css, /@media\(max-width:390px\)[\s\S]*?\.host-player-friend-control,\.host-player-row>button\[data-host-kick\]\{[^}]*width:100%/);
 });
 
 test('browser app loads the full catalog and owns selection/reset lifecycle locally', async () => {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'raidnow-shell-v32';
+const CACHE_NAME = 'raidnow-shell-v33';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   '/profile-storage.js',
   '/selection-storage.js',
   '/ui-helpers.js',
+  '/hosted-friend-storage.js',
   '/utc-instant.js',
   '/trainer-code-qr.js',
   '/vendor/qrcode-generator/qrcode.mjs',

@@ -1,6 +1,7 @@
 import { clearLocalProfile, loadLocalProfile, saveLocalProfile } from './profile-storage.js';
 import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, hostedLobbyExpiryPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, lobbyPlayerPresentation, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
 import { createTrainerCodeQrController, isValidTrainerCode } from './trainer-code-qr.js';
+import { clearHostedFriendMarks, friendMarkPresentation, reconcileHostedFriendMarks, toggleHostedFriendMark } from './hosted-friend-storage.js';
 import {
   catalogForWorkerView,
   clearLocalSelection,
@@ -23,6 +24,8 @@ const state = {
   hostedLobbyTimer: null,
   hostedLobbyCountdownTimer: null,
   hostedLobbyClockOffsetMs: 0,
+  hostedFriendRaidId: null,
+  hostedFriendPlayerIds: new Set(),
   hostedLobbyRefreshInFlight: false,
   activeRaidId: null,
   activeRaidTimer: null,
@@ -181,9 +184,13 @@ function appendShadowBadge(container, boss) {
   if (boss.shadow !== true) return;
   const badge = document.createElement('img');
   badge.className = 'shadow-icon';
-  badge.src = '/icons/shadow.svg';
+  badge.src = 'https://media.pokemongo-get.com/wp-content/themes/simplicity2-child/enraidimg/ic_shadow_2.png';
   badge.alt = 'Shadow';
   badge.title = 'Shadow Pokémon';
+  badge.addEventListener('error', () => {
+    if (badge.getAttribute('src') === '/icons/shadow.svg') badge.hidden = true;
+    else badge.src = '/icons/shadow.svg';
+  });
   container.append(badge);
 }
 
@@ -208,9 +215,12 @@ function createBossCard(boss, { popular = false } = {}) {
   }
   appendShadowBadge(top, boss);
   if (boss.shinyAvailable) {
-    const shiny = document.createElement('span');
-    shiny.className = 'shiny-badge'; shiny.textContent = '✦'; shiny.title = 'Shiny tillgänglig';
-    shiny.setAttribute('aria-label', 'Shiny tillgänglig');
+    const shiny = document.createElement('img');
+    shiny.className = 'shiny-badge';
+    shiny.src = 'https://pokemongo-get.com/wp-content/uploads/2019/02/shiny_icon.png';
+    shiny.alt = 'Shiny tillgänglig';
+    shiny.title = 'Shiny tillgänglig';
+    shiny.addEventListener('error', () => { shiny.hidden = true; }, { once: true });
     top.append(shiny);
   }
   card.append(top);
@@ -334,7 +344,7 @@ function bindHostedChoiceGroup(container, input, dataName) {
   });
 }
 
-function createLobbyPlayerRow(player, { hosted = false, kickAllowed = false, onKick = null } = {}) {
+function createLobbyPlayerRow(player, { hosted = false, kickAllowed = false, friendMarked = false, onFriendToggle = null, onKick = null } = {}) {
   const presentation = lobbyPlayerPresentation(player);
   const row = document.createElement(hosted ? 'article' : 'div');
   row.className = hosted ? 'host-player-row' : 'player-row';
@@ -391,7 +401,26 @@ function createLobbyPlayerRow(player, { hosted = false, kickAllowed = false, onK
   countdown.setAttribute('aria-atomic', 'true');
   const identity = document.createElement('div');
   identity.className = 'lobby-player-identity';
-  identity.append(name, meta, countdown);
+  const friendButton = document.createElement('button');
+  friendButton.type = 'button';
+  friendButton.className = 'host-player-friend-control';
+  const renderFriendMark = (marked) => {
+    const friendPresentation = friendMarkPresentation(marked);
+    row.classList.toggle('friend-request-sent', friendPresentation.marked);
+    friendButton.setAttribute('aria-pressed', friendPresentation.ariaPressed);
+    friendButton.textContent = friendPresentation.badgeText;
+  };
+  const toggleFriendMark = () => {
+    if (typeof onFriendToggle !== 'function') return;
+    renderFriendMark(onFriendToggle({ player }) === true);
+  };
+  identity.addEventListener('click', toggleFriendMark);
+  friendButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleFriendMark();
+  });
+  identity.append(name, meta, countdown, friendButton);
+  renderFriendMark(friendMarked);
   row.append(identity);
 
   const kick = document.createElement('button');
@@ -462,6 +491,9 @@ function renderHostedLobby(status) {
   const offset = serverClockOffset(status.serverNow, Date.now());
   if (offset !== null) state.hostedLobbyClockOffsetMs = offset;
   state.hostedLobby = status;
+  const friendMarks = reconcileHostedFriendMarks(localStorage, state.hostedFriendRaidId, status);
+  state.hostedFriendRaidId = friendMarks.raidId;
+  state.hostedFriendPlayerIds = new Set(friendMarks.playerIds);
   const active = status.state === 'active';
   const pending = status.state === 'creating';
   const unknown = status.state === 'unknown' || Boolean(status.uncertainOperation);
@@ -492,6 +524,11 @@ function renderHostedLobby(status) {
       const row = createLobbyPlayerRow(player, {
         hosted: true,
         kickAllowed,
+        friendMarked: state.hostedFriendPlayerIds.has(player.id),
+        onFriendToggle: () => {
+          state.hostedFriendPlayerIds = toggleHostedFriendMark(localStorage, state.hostedFriendRaidId, player.id);
+          return state.hostedFriendPlayerIds.has(player.id);
+        },
         onKick: async ({ button }) => {
           if (!window.confirm(`Kicka ${player.trainerName || 'gästen'} från lobbyn?`)) return;
           button.disabled = true;
@@ -1210,6 +1247,7 @@ const browserReset = createBrowserResetController({
   clearLocalData: () => {
     clearLocalProfile(localStorage);
     clearLocalSelection(localStorage);
+    clearHostedFriendMarks(localStorage);
   },
   reload: () => window.location.reload()
 });
