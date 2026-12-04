@@ -105,8 +105,8 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.match(html, /data-host-time="at-least-five"/);
   assert.match(html, /class="host-weather-option[^"]*"[^>]*data-weather="cloudy"/);
   assert.match(html, /class="host-weather-option[^"]*"[^>]*data-weather="rain"/);
-  assert.match(source, /image\.src = boss\.image/);
-  assert.match(source, /appendShadowBadge\(label, boss\)/);
+  assert.match(source, /root:\s*\$\('#hostPokemonGrid'\)[\s\S]*?selectionMode:\s*'single'/);
+  assert.doesNotMatch(source, /renderHostedPokemonOptions|host-pokemon-option|appendShadowBadge/);
   assert.match(source, /timeRemaining:\s*\$\('#hostRaidTimeRemaining'\)\.value/);
   assert.doesNotMatch(source, /hostedWireDate|defaultHostedStartDate/);
   assert.match(source, /ArrowLeft.*ArrowRight.*ArrowUp.*ArrowDown/);
@@ -159,7 +159,8 @@ test('hosted lobby UI exposes semantic creation, guest controls and recovery wit
   assert.match(css, /\.host-player-name\{[^}]*overflow-wrap:anywhere/);
   assert.match(css, /\.host-player-row\{[^}]*min-width:0/);
   assert.match(css, /@media\(max-width:390px\)\{[^}]*\.active-raid-heading \.actions\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
-  assert.match(css, /\.host-pokemon-grid\{/);
+  assert.match(css, /\.host-pokemon-picker\{/);
+  assert.doesNotMatch(css, /\.host-pokemon-(?:grid|option)/);
   assert.match(css, /\.host-weather-grid\{/);
   assert.match(css, /\.host-lobby-dialog-card\{[^}]*width:auto;[^}]*min-width:0/);
   assert.match(css, /\.host-lobby-time-control\{[^}]*min-width:0/);
@@ -195,11 +196,12 @@ test('shared picker raid cards visibly identify Shadow Pokemon', async () => {
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v36/);
-  assert.doesNotMatch(source, /raidnow-shell-v35/);
+  assert.match(source, /raidnow-shell-v37/);
+  assert.doesNotMatch(source, /raidnow-shell-v36/);
   assert.match(source, /const SHELL_ASSETS = \[/);
   assert.match(source, /'\/pokemon-picker\.js'/);
   assert.match(source, /'\/search-picker-integration\.js'/);
+  assert.match(source, /'\/host-picker-integration\.js'/);
   assert.match(source, /'\/utc-instant\.js'/);
   assert.match(source, /'\/hosted-friend-storage\.js'/);
   assert.match(source, /'\/icons\/shadow\.svg'/);

@@ -164,7 +164,7 @@
         <fieldset class="wide host-choice-group">
           <legend>Pokémon</legend>
           <input id="hostPokemon" name="pokemonId" type="hidden">
-          <div id="hostPokemonGrid" class="host-pokemon-grid" role="radiogroup" aria-label="Välj raidboss"></div>
+          <div id="hostPokemonGrid" class="raid-grid host-pokemon-picker" aria-label="Välj raidboss"></div>
         </fieldset>
         <fieldset class="wide host-choice-group">
           <legend>Tid kvar i raiden</legend>
@@ -202,7 +202,7 @@
           <label><input id="hostHot" name="hot" type="checkbox" checked> Prioriterad lobby</label>
           <label><input id="hostMegaPokemonEntry" name="megaPokemonEntry" type="checkbox"> Mega-Pokémon aktiv</label>
         </div>
-        <div class="wide modal-actions"><button class="primary" type="submit">Skapa lobby</button><span id="hostLobbyFormMessage" class="form-message"></span></div>
+        <div class="wide modal-actions"><button id="createHostedLobby" class="primary" type="submit" disabled>Skapa lobby</button><span id="hostLobbyFormMessage" class="form-message"></span></div>
       </form>
     </div>
   </dialog>

@@ -21,7 +21,7 @@ test('search and popular surfaces instantiate the shared picker without legacy c
   const [html, source] = await Promise.all([asset('index.html'), asset('app.js')]);
 
   assert.match(source, /import \{ createPokemonPicker \} from '\.\/pokemon-picker\.js'/);
-  assert.equal((source.match(/createPokemonPicker\(\{/g) || []).length, 2);
+  assert.equal((source.match(/createPokemonPicker\(\{/g) || []).length, 3);
   assert.match(source, /root:\s*\$\('#raidGrid'\)[\s\S]*?selectionMode:\s*'multiple'/);
   assert.match(source, /root:\s*\$\('#popularRaidGrid'\)/);
   assert.doesNotMatch(source, /function createBossCard\(/);
@@ -233,7 +233,7 @@ test('matched active selection summary is outside the hidden status card and own
   assert.match(renderStatusSource, /classList\.toggle\('hidden', activeSelection\.hidden\)/);
 });
 
-test('search dialog exposes picker sort, summary/action layout, responsive controls, and v36 shell caching', async () => {
+test('search dialog exposes picker sort, summary/action layout, responsive controls, and v37 shell caching', async () => {
   const [html, css, worker] = await Promise.all([
     asset('index.html'), asset('styles.css'), asset('service-worker.js')
   ]);
@@ -248,9 +248,10 @@ test('search dialog exposes picker sort, summary/action layout, responsive contr
   assert.match(css, /\.pokemon-picker-option:focus-visible\{/);
   assert.match(css, /@media\(max-width:390px\)[\s\S]*?\.search-dialog \.toolbar\{[^}]*grid-template-columns:1fr/);
   assert.match(css, /@media\(max-width:390px\)[\s\S]*?\.search-dialog \.quick-actions\{[^}]*flex-direction:column/);
-  assert.match(worker, /raidnow-shell-v36/);
-  assert.doesNotMatch(worker, /raidnow-shell-v35/);
+  assert.match(worker, /raidnow-shell-v37/);
+  assert.doesNotMatch(worker, /raidnow-shell-v36/);
   assert.match(worker, /'\/pokemon-picker\.js'/);
   assert.match(worker, /'\/search-picker-integration\.js'/);
+  assert.match(worker, /'\/host-picker-integration\.js'/);
   assert.doesNotMatch(worker, /media\.pokemongo-get\.com|shiny_icon\.png/);
 });

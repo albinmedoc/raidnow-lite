@@ -1,5 +1,5 @@
 import { clearLocalProfile, loadLocalProfile, saveLocalProfile } from './profile-storage.js';
-import { activeRaidPresentation, applyStatusIfUnchanged, countryFlag, createBrowserResetController, createHostedLobbyOpenController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostLobbyCreateControlDisabled, hostedLobbyCountdownPresentation, hostedLobbyExpiryPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, lobbyPlayerPresentation, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
+import { activeRaidPresentation, applyStatusIfUnchanged, countryFlag, createBrowserResetController, createHostedLobbyOpenController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostLobbyCreateControlDisabled, hostedLobbyCountdownPresentation, hostedLobbyExpiryPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, lobbyPlayerPresentation, mutationStatusDecision, queueSelectionFromBosses, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
 import { createTrainerCodeQrController, isValidTrainerCode } from './trainer-code-qr.js';
 import { clearHostedFriendMarks, friendMarkPresentation, reconcileHostedFriendMarks, toggleHostedFriendMark } from './hosted-friend-storage.js';
 import {
@@ -13,6 +13,7 @@ import {
   saveLocalSelection
 } from './selection-storage.js';
 import { createPokemonPicker } from './pokemon-picker.js';
+import { hostCreateSubmitDisabled, hostPokemonSelection } from './host-picker-integration.js';
 import {
   activeSelectionPresentation,
   bossesForExactIds,
@@ -35,6 +36,7 @@ const state = {
   hostedLobby: null,
   hostedLobbyAvailabilityKnown: false,
   hostedLobbyAuthorizationPending: false,
+  hostedLobbyCreatePending: false,
   hostedLobbyTimer: null,
   hostedLobbyCountdownTimer: null,
   hostedLobbyClockOffsetMs: 0,
@@ -82,7 +84,7 @@ const hostedLobbyOpen = createHostedLobbyOpenController({
       if (!$('#profileDialog').open) $('#profileDialog').showModal();
       return;
     }
-    renderHostedPokemonOptions();
+    renderHostPokemonPicker();
     $('#hostLobbyFormMessage').textContent = '';
     if (!$('#hostLobbyDialog').open) $('#hostLobbyDialog').showModal();
   }
@@ -106,6 +108,13 @@ const popularPokemonPicker = createPokemonPicker({
   selectedIds: [],
   selectionMode: 'multiple',
   onOptionActivate: (id) => activatePopularBoss(id)
+});
+const hostPokemonPicker = createPokemonPicker({
+  root: $('#hostPokemonGrid'),
+  catalog: [],
+  selectedIds: [],
+  selectionMode: 'single',
+  onSelectionChange: applyHostPokemonSelection
 });
 const searchDialogReturnFocus = createSearchDialogReturnFocus({
   popularPicker: popularPokemonPicker,
@@ -190,7 +199,7 @@ function updateControls() {
   $('#quickStartSearch').disabled = state.selected.size === 0 || locked || liveReadOnly || !['idle', 'stopped', 'error', undefined, null].includes(workerState);
   $('#quickStartSearch').setAttribute('aria-disabled', String($('#quickStartSearch').disabled));
   $('#stopSearch').disabled = !['starting', 'searching', 'retrying', 'joining'].includes(workerState);
-  $('#openHostLobby').disabled = hostLobbyCreateControlDisabled({
+  const hostCreateLocked = hostLobbyCreateControlDisabled({
     hostedLobby: state.hostedLobby,
     hostedLobbyAvailabilityKnown: state.hostedLobbyAvailabilityKnown,
     authorizationPending: state.hostedLobbyAuthorizationPending,
@@ -198,7 +207,16 @@ function updateControls() {
     matched: workerState === 'matched',
     liveReadOnly
   });
+  $('#openHostLobby').disabled = hostCreateLocked;
   $('#openHostLobby').setAttribute('aria-disabled', String($('#openHostLobby').disabled));
+  hostPokemonPicker.setDisabled(hostCreateLocked || state.hostedLobbyCreatePending);
+  $('#createHostedLobby').disabled = hostCreateSubmitDisabled({
+    catalog: state.catalog,
+    selectedIds: hostPokemonPicker.getSelectedIds(),
+    createPending: state.hostedLobbyCreatePending,
+    workflowLocked: hostCreateLocked,
+    liveReadOnly
+  });
   $('#openSearchLobby').disabled = locked || liveReadOnly || !['idle', 'stopped', 'error', undefined, null].includes(workerState);
   $('#openSearchLobby').setAttribute('aria-disabled', String($('#openSearchLobby').disabled));
   $('#raidGrid').classList.toggle('controls-locked', locked);
@@ -246,20 +264,6 @@ function reconcileCurrentSelection({ dismissStaleWarning = false } = {}) {
     state.localSelection = saveLocalSelection(localStorage, { ...state.localSelection, bossIds: reconciliation.selected.map((boss) => boss.id) });
   }
   return reconciliation;
-}
-
-function appendShadowBadge(container, boss) {
-  if (boss.shadow !== true) return;
-  const badge = document.createElement('img');
-  badge.className = 'shadow-icon';
-  badge.src = 'https://media.pokemongo-get.com/wp-content/themes/simplicity2-child/enraidimg/ic_shadow_2.png';
-  badge.alt = 'Shadow';
-  badge.title = 'Shadow Pokémon';
-  badge.addEventListener('error', () => {
-    if (badge.getAttribute('src') === '/icons/shadow.svg') badge.hidden = true;
-    else badge.src = '/icons/shadow.svg';
-  });
-  container.append(badge);
 }
 
 function applyPickerBosses(bosses) {
@@ -333,27 +337,16 @@ function renderRaids() {
   updateControls();
 }
 
-function renderHostedPokemonOptions() {
-  const input = $('#hostPokemon');
-  const grid = $('#hostPokemonGrid');
-  const current = input.value;
-  grid.replaceChildren();
-  for (const boss of state.catalog) {
-    const option = document.createElement('button');
-    option.type = 'button'; option.className = 'host-pokemon-option'; option.dataset.pokemon = boss.pokemon;
-    option.setAttribute('role', 'radio'); option.setAttribute('aria-checked', 'false');
-    const image = document.createElement('img'); image.alt = ''; image.loading = 'lazy';
-    if (boss.image) image.src = boss.image; else image.src = '/icons/icon-192.png';
-    image.addEventListener('error', () => { image.src = '/icons/icon-192.png'; }, { once: true });
-    const label = document.createElement('span');
-    const name = document.createElement('strong'); name.textContent = boss.displayName;
-    const rank = document.createElement('small'); rank.textContent = rankLabel(boss.rank);
-    appendShadowBadge(label, boss);
-    label.append(name, rank); option.append(image, label);
-    grid.append(option);
-  }
-  const selected = [...grid.children].find((option) => option.dataset.pokemon === current) || grid.firstElementChild;
-  if (selected) selectHostedChoice(grid, input, selected, 'pokemon');
+function applyHostPokemonSelection(selectedIds) {
+  const selection = hostPokemonSelection(state.catalog, selectedIds);
+  hostPokemonPicker.setSelectedIds(selection.selectedIds);
+  $('#hostPokemon').value = selection.pokemonId;
+  updateControls();
+}
+
+function renderHostPokemonPicker() {
+  const reconciledIds = hostPokemonPicker.setCatalog(state.catalog);
+  applyHostPokemonSelection(reconciledIds);
 }
 
 function selectHostedChoice(container, input, selected, dataName) {
@@ -636,7 +629,7 @@ async function loadRaids({ dismissStaleWarning = false } = {}) {
     const data = await api('/api/raids?rank=0');
     state.catalog = data.bosses || [];
     state.fetchedAt = data.fetchedAt;
-    renderHostedPokemonOptions();
+    renderHostPokemonPicker();
     const reconciliation = reconcileCurrentSelection({ dismissStaleWarning });
     $('#raidUpdated').textContent = `Senast uppdaterad ${formatTime(data.fetchedAt)} · ${state.catalog.length} raidbossar`;
     renderRaids();
@@ -975,7 +968,6 @@ $('#openHostLobby').addEventListener('click', () => hostedLobbyOpen.run());
 
 $('#openSearchLobby').addEventListener('click', openSearchDialog);
 
-bindHostedChoiceGroup($('#hostPokemonGrid'), $('#hostPokemon'), 'pokemon');
 bindHostedChoiceGroup($('#hostWeatherGrid'), $('#hostCurrentWeather'), 'weather');
 bindHostedChoiceGroup(document.querySelector('[data-host-time]').parentElement, $('#hostRaidTimeRemaining'), 'hostTime');
 for (const weatherImage of $('#hostWeatherGrid').querySelectorAll('img')) {
@@ -993,8 +985,16 @@ $('#hostLobbyForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const message = $('#hostLobbyFormMessage');
-  const submit = form.querySelector('button[type="submit"]');
-  message.className = 'form-message'; message.textContent = 'Skapar…'; submit.disabled = true;
+  const selection = hostPokemonSelection(state.catalog, hostPokemonPicker.getSelectedIds());
+  if (!selection.boss) {
+    applyHostPokemonSelection([]);
+    message.className = 'form-message error';
+    message.textContent = 'Välj en giltig Pokémon innan du skapar lobbyn.';
+    return;
+  }
+  message.className = 'form-message'; message.textContent = 'Skapar…';
+  state.hostedLobbyCreatePending = true;
+  updateControls();
   const payload = {
     profile: state.profile,
     timeRemaining: $('#hostRaidTimeRemaining').value,
@@ -1016,7 +1016,10 @@ $('#hostLobbyForm').addEventListener('submit', async (event) => {
     $('#hostLobbyDialog').close();
   } catch (error) {
     message.className = 'form-message error'; message.textContent = error.message;
-  } finally { submit.disabled = false; }
+  } finally {
+    state.hostedLobbyCreatePending = false;
+    updateControls();
+  }
 });
 
 $('#startHostedRaid').addEventListener('click', async () => {
