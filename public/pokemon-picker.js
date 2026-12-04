@@ -4,6 +4,137 @@ const NAME_COLLATOR = new Intl.Collator(['sv', 'en'], {
   ignorePunctuation: true
 });
 
+const SHADOW_ICON_URL = 'https://media.pokemongo-get.com/wp-content/themes/simplicity2-child/enraidimg/ic_shadow_2.png';
+const SHINY_ICON_URL = 'https://pokemongo-get.com/wp-content/uploads/2019/02/shiny_icon.png';
+
+function pokemonRankLabel(rank) {
+  return ({ '4': 'Mega', '10': 'Dynamax', '11': 'Gigantamax' })[String(rank)] || `Tier ${rank || '?'}`;
+}
+
+function normalizeWaitingCount(value) {
+  const count = Number(value);
+  return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+}
+
+function pokemonOptionDescription(boss, waitingCount) {
+  const parts = [pokemonRankLabel(boss.rank)];
+  if (boss.shadow === true) parts.push('Shadow');
+  if (boss.shinyAvailable === true) parts.push('Shiny tillgänglig');
+  if (Number.isInteger(boss.maxCP20) && boss.maxCP20 > 0) parts.push(`Hundo CP utan väderboost ${boss.maxCP20}`);
+  if (Number.isInteger(boss.maxCP25) && boss.maxCP25 > 0) parts.push(`Hundo CP med väderboost ${boss.maxCP25}`);
+  parts.push(`${waitingCount} ${waitingCount === 1 ? 'person' : 'personer'} i kö`);
+  return parts.join(', ');
+}
+
+function createPokemonOption(document, boss, { selected, disabled, onActivate }) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `pokemon-picker-option raid-card boss-card${selected ? ' selected' : ''}`;
+  button.setAttribute('aria-pressed', String(selected));
+  button.disabled = disabled;
+
+  const top = document.createElement('div');
+  top.className = 'raid-top';
+  top.setAttribute('aria-hidden', 'true');
+  const rank = pokemonRankLabel(boss.rank);
+  if (['10', '11'].includes(String(boss.rank))) {
+    const icon = document.createElement('img');
+    icon.className = 'dynamax-icon';
+    icon.src = '/icons/dynamax.svg';
+    icon.alt = '';
+    icon.title = rank;
+    top.append(icon);
+  } else {
+    const tier = document.createElement('span');
+    tier.className = 'tier';
+    tier.textContent = rank;
+    top.append(tier);
+  }
+
+  if (boss.shadow === true) {
+    const shadow = document.createElement('img');
+    shadow.className = 'shadow-icon';
+    shadow.src = SHADOW_ICON_URL;
+    shadow.alt = '';
+    shadow.title = 'Shadow Pokémon';
+    let usingFallback = false;
+    shadow.addEventListener('error', () => {
+      if (usingFallback) shadow.hidden = true;
+      else {
+        usingFallback = true;
+        shadow.src = '/icons/shadow.svg';
+      }
+    });
+    top.append(shadow);
+  }
+
+  if (boss.shinyAvailable === true) {
+    const shiny = document.createElement('img');
+    shiny.className = 'shiny-badge';
+    shiny.src = SHINY_ICON_URL;
+    shiny.alt = '';
+    shiny.title = 'Shiny tillgänglig';
+    shiny.addEventListener('error', () => { shiny.hidden = true; }, { once: true });
+    top.append(shiny);
+  }
+  button.append(top);
+
+  if (boss.image) {
+    const image = document.createElement('img');
+    image.className = 'boss-image';
+    image.src = boss.image;
+    image.alt = '';
+    image.loading = 'lazy';
+    button.append(image);
+  }
+
+  const title = document.createElement('h3');
+  title.textContent = boss.displayName || 'Okänd boss';
+  button.append(title);
+
+  const cp = document.createElement('div');
+  cp.className = 'boss-cp';
+  cp.setAttribute('aria-hidden', 'true');
+  if (Number.isInteger(boss.maxCP20) && boss.maxCP20 > 0) {
+    const normal = document.createElement('span');
+    normal.textContent = `CP ${boss.maxCP20}`;
+    normal.title = `Hundo CP utan väderboost: ${boss.maxCP20}`;
+    cp.append(normal);
+  }
+  if (Number.isInteger(boss.maxCP25) && boss.maxCP25 > 0) {
+    const boosted = document.createElement('span');
+    boosted.className = 'weather-boosted-cp';
+    boosted.textContent = `☀ ${boss.maxCP25}`;
+    boosted.title = `Hundo CP med väderboost: ${boss.maxCP25}`;
+    cp.append(boosted);
+  }
+  if (cp.childElementCount) button.append(cp);
+
+  const waitingCount = normalizeWaitingCount(boss.waitingCount);
+  const meta = document.createElement('div');
+  meta.className = 'meta queue-count';
+  meta.setAttribute('aria-hidden', 'true');
+  const person = document.createElement('span');
+  person.className = 'queue-person';
+  person.setAttribute('aria-hidden', 'true');
+  const number = document.createElement('span');
+  number.textContent = String(waitingCount);
+  meta.append(person, number);
+  const mark = document.createElement('span');
+  mark.className = 'select-mark';
+  mark.textContent = selected ? '✓' : '+';
+  mark.setAttribute('aria-hidden', 'true');
+  button.append(meta, mark);
+
+  const description = document.createElement('span');
+  description.className = 'visually-hidden pokemon-picker-description';
+  description.setAttribute('style', 'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0');
+  description.textContent = pokemonOptionDescription(boss, waitingCount);
+  button.append(description);
+  button.addEventListener('click', onActivate);
+  return button;
+}
+
 export function filterPokemonBosses(catalog = [], { query = '', rank = '0' } = {}) {
   const normalizedQuery = String(query || '').trim().toLocaleLowerCase('en');
   const normalizedRank = String(rank || '0');
@@ -59,4 +190,85 @@ export function reconcilePokemonSelection(selectedIds = [], catalog = []) {
 export function preselectPopularPokemon(catalog = []) {
   const [popular] = sortPokemonBosses(catalog, 'popularity');
   return popular ? [popular.id] : [];
+}
+
+export function createPokemonPicker({
+  root,
+  document = globalThis.document,
+  catalog = [],
+  selectedIds = [],
+  selectionMode = 'multiple',
+  filters = {},
+  sort = 'popularity',
+  disabled: initiallyDisabled = false,
+  onSelectionChange = () => {}
+} = {}) {
+  let currentCatalog = [...catalog];
+  const normalizeSelection = (ids) => {
+    const reconciled = reconcilePokemonSelection(ids, currentCatalog);
+    return selectionMode === 'single' ? reconciled.slice(0, 1) : reconciled;
+  };
+  let selected = normalizeSelection(selectedIds);
+  let currentFilters = { query: '', rank: '0', ...filters };
+  let currentSort = sort;
+  let disabled = Boolean(initiallyDisabled);
+
+  function render(focusId) {
+    const visibleBosses = sortPokemonBosses(
+      filterPokemonBosses(currentCatalog, currentFilters),
+      currentSort
+    );
+    if (!visibleBosses.length) {
+      const empty = document.createElement('p');
+      empty.className = 'pokemon-picker-empty';
+      empty.textContent = currentCatalog.length
+        ? 'Inga Pokémon matchar filtret.'
+        : 'Inga Pokémon hittades.';
+      root.replaceChildren(empty);
+      return;
+    }
+    const buttons = visibleBosses.map((boss) => {
+      return createPokemonOption(document, boss, {
+        selected: selected.includes(boss.id),
+        disabled,
+        onActivate: () => {
+          selected = togglePokemonSelection(selected, boss.id, selectionMode);
+          render(boss.id);
+          onSelectionChange([...selected]);
+        }
+      });
+    });
+    root.replaceChildren(...buttons);
+    const focusIndex = visibleBosses.findIndex((boss) => boss.id === focusId);
+    if (focusIndex >= 0) buttons[focusIndex].focus();
+  }
+
+  render();
+  return {
+    render,
+    getSelectedIds: () => [...selected],
+    setCatalog(nextCatalog = []) {
+      currentCatalog = [...nextCatalog];
+      selected = normalizeSelection(selected);
+      render();
+      return [...selected];
+    },
+    setSelectedIds(nextSelectedIds = []) {
+      selected = normalizeSelection(nextSelectedIds);
+      render();
+      return [...selected];
+    },
+    setFilters(nextFilters = {}) {
+      currentFilters = { ...currentFilters, ...nextFilters };
+      render();
+    },
+    setSort(nextSort) {
+      currentSort = nextSort;
+      render();
+    },
+    setDisabled(value) {
+      disabled = Boolean(value);
+      render();
+    }
+  };
 }
