@@ -1,5 +1,5 @@
 import { clearLocalProfile, loadLocalProfile, saveLocalProfile } from './profile-storage.js';
-import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostedLobbyCountdownPresentation, hostedLobbyExpiryPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, lobbyPlayerPresentation, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
+import { activeRaidPresentation, applyStatusIfUnchanged, bossCardAriaLabel, countryFlag, createBrowserResetController, createHostedLobbyOpenController, createStatusOrdering, formatLobbyPlayerCount, formatRaidRating, hostLobbyCreateControlDisabled, hostedLobbyCountdownPresentation, hostedLobbyExpiryPresentation, hostedPlayerKickPresentation, isActiveRaidRequestCurrent, loadActiveRaidDetailsIfCurrent, lobbyPlayerPresentation, mutationStatusDecision, queueSelectionFromBosses, rankLabel, searchStatusDisplay, serverClockOffset, shouldShowEndedRaidNotice, workflowStatusPresentation } from './ui-helpers.js';
 import { createTrainerCodeQrController, isValidTrainerCode } from './trainer-code-qr.js';
 import { clearHostedFriendMarks, friendMarkPresentation, reconcileHostedFriendMarks, toggleHostedFriendMark } from './hosted-friend-storage.js';
 import {
@@ -21,12 +21,14 @@ const state = {
   localSelection: null,
   autoJoin: null,
   hostedLobby: null,
+  hostedLobbyAvailabilityKnown: false,
+  hostedLobbyAuthorizationPending: false,
   hostedLobbyTimer: null,
   hostedLobbyCountdownTimer: null,
   hostedLobbyClockOffsetMs: 0,
   hostedFriendRaidId: null,
   hostedFriendPlayerIds: new Set(),
-  hostedLobbyRefreshInFlight: false,
+  hostedLobbyRefreshInFlight: null,
   activeRaidId: null,
   activeRaidTimer: null,
   activeRaidCountdownTimer: null,
@@ -45,6 +47,34 @@ const state = {
 const $ = (selector) => document.querySelector(selector);
 const trainerCodeQr = createTrainerCodeQrController();
 const hostedLobbyOrdering = createStatusOrdering();
+const hostedLobbyOpen = createHostedLobbyOpenController({
+  getSnapshot: () => {
+    const workerState = state.autoJoin?.state;
+    return {
+      hostedLobby: state.hostedLobby,
+      hostedLobbyAvailabilityKnown: state.hostedLobbyAvailabilityKnown,
+      workerLocked: isWorkerLocked(workerState),
+      matched: workerState === 'matched',
+      liveReadOnly: state.config?.mode === 'live' && !state.config.liveWrites
+    };
+  },
+  refreshStatus: refreshHostedLobby,
+  setPending: (pending) => {
+    state.hostedLobbyAuthorizationPending = pending;
+    updateControls();
+  },
+  open: () => {
+    if (!profileReady()) {
+      state.pendingHost = true;
+      $('#profileMessage').textContent = 'Fyll i profilen för att hosta en raid.';
+      if (!$('#profileDialog').open) $('#profileDialog').showModal();
+      return;
+    }
+    renderHostedPokemonOptions();
+    $('#hostLobbyFormMessage').textContent = '';
+    if (!$('#hostLobbyDialog').open) $('#hostLobbyDialog').showModal();
+  }
+});
 let qrReturnFocus = null;
 let installPrompt = null;
 
@@ -122,8 +152,17 @@ function updateControls() {
   $('#quickStartSearch').disabled = state.selected.size === 0 || locked || liveReadOnly || !['idle', 'stopped', 'error', undefined, null].includes(workerState);
   $('#quickStartSearch').setAttribute('aria-disabled', String($('#quickStartSearch').disabled));
   $('#stopSearch').disabled = !['starting', 'searching', 'retrying', 'joining'].includes(workerState);
-  $('#openHostLobby').disabled = !state.hostedLobby?.canCreate || isWorkerLocked(workerState) || workerState === 'matched' || liveReadOnly;
+  $('#openHostLobby').disabled = hostLobbyCreateControlDisabled({
+    hostedLobby: state.hostedLobby,
+    hostedLobbyAvailabilityKnown: state.hostedLobbyAvailabilityKnown,
+    authorizationPending: state.hostedLobbyAuthorizationPending,
+    workerLocked: isWorkerLocked(workerState),
+    matched: workerState === 'matched',
+    liveReadOnly
+  });
   $('#openHostLobby').setAttribute('aria-disabled', String($('#openHostLobby').disabled));
+  $('#openSearchLobby').disabled = locked || liveReadOnly || !['idle', 'stopped', 'error', undefined, null].includes(workerState);
+  $('#openSearchLobby').setAttribute('aria-disabled', String($('#openSearchLobby').disabled));
   $('#raidGrid').classList.toggle('controls-locked', locked);
 }
 
@@ -487,12 +526,16 @@ function renderHostedLobby(status) {
   const offset = serverClockOffset(status.serverNow, Date.now());
   if (offset !== null) state.hostedLobbyClockOffsetMs = offset;
   state.hostedLobby = status;
+  state.hostedLobbyAvailabilityKnown = true;
+  $('#hostAvailabilityMessage').textContent = '';
+  $('#hostAvailabilityMessage').classList.remove('error');
   const friendMarks = reconcileHostedFriendMarks(localStorage, state.hostedFriendRaidId, status);
   state.hostedFriendRaidId = friendMarks.raidId;
   state.hostedFriendPlayerIds = new Set(friendMarks.playerIds);
   const active = status.state === 'active';
   const pending = status.state === 'creating';
   const unknown = status.state === 'unknown' || Boolean(status.uncertainOperation);
+  $('#hostLobbyPanel').classList.toggle('hidden', status.state === 'none');
   $('#hostLobbyTitle').textContent = active ? (status.summary?.pokemonName || bossName(status.summary?.pokemonId) || 'Hostad lobby') : unknown ? 'Osäkert lobbyresultat' : pending ? 'Skapar lobby…' : 'Egen Raid NOW-lobby';
   $('#hostLobbyStatus').textContent = active
     ? status.started === true ? 'Raiden är markerad som startad.' : `Lobby ${status.raidId} är öppen.`
@@ -501,7 +544,6 @@ function renderHostedLobby(status) {
   $('#hostLobbyDetails').classList.toggle('hidden', !active);
   $('#hostLobbyCount').textContent = String(status.count ?? 0);
   $('#hostLobbyReadyCount').textContent = String(status.readyCount ?? 0);
-  $('#openHostLobby').classList.toggle('hidden', !status.canCreate);
   $('#startHostedRaid').classList.toggle('hidden', !active);
   $('#startHostedRaid').disabled = !status.canStart;
   $('#closeHostedLobby').classList.toggle('hidden', !active);
@@ -559,15 +601,28 @@ async function mutateHostedLobby(path, options) {
 }
 
 async function refreshHostedLobby() {
-  if (state.hostedLobbyRefreshInFlight || hostedLobbyOrdering.mutationInFlight) return;
-  const startRevision = hostedLobbyOrdering.captureRead();
-  state.hostedLobbyRefreshInFlight = true;
-  try {
-    const status = await api('/api/hosted-lobby');
-    hostedLobbyOrdering.applyRead(startRevision, status, renderHostedLobby);
-  } catch (error) {
-    if (hostedLobbyOrdering.isReadCurrent(startRevision)) $('#hostLobbyMessage').textContent = `Kunde inte uppdatera lobbyn: ${error.message}`;
-  } finally { state.hostedLobbyRefreshInFlight = false; }
+  if (hostedLobbyOrdering.mutationInFlight) return state.hostedLobby;
+  if (state.hostedLobbyRefreshInFlight) return state.hostedLobbyRefreshInFlight;
+  const refresh = (async () => {
+    const startRevision = hostedLobbyOrdering.captureRead();
+    try {
+      const status = await api('/api/hosted-lobby');
+      return hostedLobbyOrdering.applyRead(startRevision, status, renderHostedLobby) ? status : state.hostedLobby;
+    } catch (error) {
+      if (hostedLobbyOrdering.isReadCurrent(startRevision)) {
+        state.hostedLobbyAvailabilityKnown = false;
+        const message = `Kunde inte uppdatera lobbyläget: ${error.message}`;
+        $('#hostAvailabilityMessage').textContent = message;
+        $('#hostAvailabilityMessage').classList.add('error');
+        updateControls();
+      }
+      return null;
+    } finally {
+      state.hostedLobbyRefreshInFlight = null;
+    }
+  })();
+  state.hostedLobbyRefreshInFlight = refresh;
+  return refresh;
 }
 
 async function loadRaids({ dismissStaleWarning = false } = {}) {
@@ -898,16 +953,11 @@ $('#profileForm').addEventListener('submit', async (event) => {
   }
 });
 
-$('#openHostLobby').addEventListener('click', () => {
-  if (!profileReady()) {
-    state.pendingHost = true;
-    $('#profileMessage').textContent = 'Fyll i profilen för att hosta en raid.';
-    $('#profileDialog').showModal();
-    return;
-  }
-  renderHostedPokemonOptions();
-  $('#hostLobbyFormMessage').textContent = '';
-  $('#hostLobbyDialog').showModal();
+$('#openHostLobby').addEventListener('click', () => hostedLobbyOpen.run());
+
+$('#openSearchLobby').addEventListener('click', () => {
+  renderRaids();
+  $('#searchDialog').showModal();
 });
 
 bindHostedChoiceGroup($('#hostPokemonGrid'), $('#hostPokemon'), 'pokemon');
@@ -1004,6 +1054,7 @@ async function startSearch() {
   try {
     renderStatus(await api('/api/autojoin/start', { method: 'POST', body: JSON.stringify(selection) }));
     $('#searchMessage').textContent = 'Sökningen körs i tjänsten. Du kan stänga sidan.';
+    $('#searchDialog').close();
   } catch (error) {
     $('#searchMessage').className = 'form-message search-message error'; $('#searchMessage').textContent = error.message;
   }

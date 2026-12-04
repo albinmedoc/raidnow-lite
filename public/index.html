@@ -81,7 +81,7 @@
       </div>
     </section>
 
-    <section id="hostLobbyPanel" class="host-lobby-panel" aria-live="polite">
+    <section id="hostLobbyPanel" class="host-lobby-panel hidden" aria-live="polite">
       <div class="host-lobby-heading">
         <div>
           <p class="eyebrow">HOSTA RAID</p><h2 id="hostLobbyTitle">Egen Raid NOW-lobby</h2><p id="hostLobbyStatus" class="muted">Skapa en lobby och hantera gäster här.</p>
@@ -91,7 +91,6 @@
           </div>
         </div>
         <div class="actions">
-          <button id="openHostLobby" class="secondary" type="button">Skapa lobby</button>
           <button id="startHostedRaid" class="primary hidden" type="button">Raiden börjar</button>
           <button id="closeHostedLobby" class="danger hidden" type="button">Stäng lobby</button>
           <button id="abandonHostedLobby" class="secondary hidden" type="button">Glöm lokalt</button>
@@ -104,35 +103,46 @@
       <p id="hostLobbyMessage" class="form-message"></p>
     </section>
 
-    <section id="raids" class="raid-search-view">
-      <section class="popular-section" aria-labelledby="popularHeading">
-        <div class="popular-heading">
-          <div><p class="eyebrow">AUTO JOIN-KÖN</p><h2 id="popularHeading">Populärast just nu</h2></div>
-          <p class="muted">Flest spelare i kö hos Raid NOW.</p>
-        </div>
-        <div id="popularRaidGrid" class="popular-grid" aria-live="polite"></div>
-      </section>
-      <div class="search-heading">
-        <div>
-          <p class="eyebrow">KOMBINERAD SÖKNING</p>
-          <h1>Vilken Pokémon vill du raida?</h1>
-          <p id="raidUpdated" class="muted">Hämtar raider…</p>
-        </div>
-        <div class="toolbar">
-          <input id="bossSearch" type="search" maxlength="100" placeholder="Sök Pokémon" aria-label="Sök Pokémon efter engelskt namn eller upstream-ID">
-          <select id="rankFilter" aria-label="Filtrera raidnivå"><option value="0">Alla nivåer</option><option value="5">Tier 5</option><option value="4">Mega</option><option value="3">Tier 3</option><option value="1">Tier 1</option><option value="10">Dynamax</option><option value="11">Gigantamax</option></select>
-          <button id="filterButton" class="secondary">Filter</button>
-          <button id="refreshRaids" class="secondary">Uppdatera</button>
-        </div>
+    <section id="raids" class="popular-section" data-home-section="popular" aria-labelledby="popularHeading">
+      <div class="popular-heading">
+        <div><p class="eyebrow">AUTO JOIN-KÖN</p><h2 id="popularHeading">Populärast just nu</h2></div>
+        <p class="muted">Flest spelare i kö hos Raid NOW.</p>
+      </div>
+      <div id="popularRaidGrid" class="popular-grid" aria-live="polite"></div>
+    </section>
+
+    <section id="homeActions" class="home-actions" data-home-section="actions" aria-labelledby="homeActionsHeading">
+      <div>
+        <p class="eyebrow">RAID NOW LITE</p>
+        <h2 id="homeActionsHeading">Vad vill du göra?</h2>
+        <p class="muted">Skapa en egen lobby eller sök efter en raid att gå med i.</p>
+      </div>
+      <div class="home-action-buttons">
+        <button id="openHostLobby" class="primary" type="button">Skapa lobby</button>
+        <button id="openSearchLobby" class="primary" type="button">Sök lobby</button>
+      </div>
+      <p id="hostAvailabilityMessage" class="form-message" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <dialog id="searchDialog" class="modal search-dialog" aria-labelledby="searchDialogTitle">
+    <div class="search-dialog-card">
+      <form method="dialog" class="modal-header"><div><p class="eyebrow">KOMBINERAD SÖKNING</p><h2 id="searchDialogTitle">Vilken Pokémon vill du raida?</h2></div><button class="modal-close secondary" value="cancel" aria-label="Stäng">Stäng</button></form>
+      <p id="raidUpdated" class="muted">Hämtar raider…</p>
+      <div class="toolbar">
+        <input id="bossSearch" type="search" maxlength="100" placeholder="Sök Pokémon" aria-label="Sök Pokémon efter engelskt namn eller upstream-ID">
+        <select id="rankFilter" aria-label="Filtrera raidnivå"><option value="0">Alla nivåer</option><option value="5">Tier 5</option><option value="4">Mega</option><option value="3">Tier 3</option><option value="1">Tier 1</option><option value="10">Dynamax</option><option value="11">Gigantamax</option></select>
+        <button id="filterButton" class="secondary" type="button">Filter</button>
+        <button id="refreshRaids" class="secondary" type="button">Uppdatera</button>
       </div>
       <div id="raidGrid" class="raid-grid" aria-live="polite"></div>
       <div class="quick-actions">
         <span><span id="quickSelection">Välj minst en Pokémon</span><small id="activeSelection" class="selection-detail"></small></span>
-        <button id="quickStartSearch" class="primary" disabled>Sök och gå med</button>
+        <button id="quickStartSearch" class="primary" type="button" disabled>Sök och gå med</button>
       </div>
       <p id="searchMessage" class="form-message search-message"></p>
-    </section>
-  </main>
+    </div>
+  </dialog>
 
   <dialog id="trainerCodeQrDialog" class="modal qr-modal" aria-labelledby="trainerCodeQrTitle">
     <div class="qr-dialog-card">

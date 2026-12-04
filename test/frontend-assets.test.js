@@ -194,8 +194,8 @@ test('raid search cards visibly identify Shadow Pokemon', async () => {
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v34/);
-  assert.doesNotMatch(source, /raidnow-shell-v33/);
+  assert.match(source, /raidnow-shell-v35/);
+  assert.doesNotMatch(source, /raidnow-shell-v34/);
   assert.match(source, /const SHELL_ASSETS = \[/);
   assert.match(source, /'\/utc-instant\.js'/);
   assert.match(source, /'\/hosted-friend-storage\.js'/);
