@@ -4,11 +4,13 @@ import {
   bossCardAriaLabel,
   countryFlag,
   createBrowserResetController,
+  createHostedLobbyOpenController,
   createStatusOrdering,
   applyStatusIfUnchanged,
   formatLobbyPlayerCount,
   deadlineCountdownPresentation,
   hostedLobbyCountdownPresentation,
+  hostLobbyCreateControlDisabled,
   hostedLobbyExpiryPresentation,
   hostedPlayerKickPresentation,
   lobbyPlayerPresentation,
@@ -25,6 +27,132 @@ import {
   queueSelectionFromBosses,
   workflowStatusPresentation
 } from '../public/ui-helpers.js';
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test('hosted-lobby create control is retryable when freshness is unknown and disabled while authorization is pending', () => {
+  assert.equal(hostLobbyCreateControlDisabled({ hostedLobby: { state: 'none', canCreate: true }, hostedLobbyAvailabilityKnown: false }), false);
+  assert.equal(hostLobbyCreateControlDisabled({ hostedLobby: null, hostedLobbyAvailabilityKnown: false, workerLocked: true }), true);
+  assert.equal(hostLobbyCreateControlDisabled({ hostedLobby: { state: 'none', canCreate: true }, hostedLobbyAvailabilityKnown: false, authorizationPending: true }), true);
+  assert.equal(hostLobbyCreateControlDisabled({ hostedLobby: { state: 'none', canCreate: false }, hostedLobbyAvailabilityKnown: true }), true);
+});
+
+test('hosted-lobby open requires a fresh success after a later current refresh failure', async () => {
+  const state = {
+    hostedLobby: { state: 'none', canCreate: true },
+    hostedLobbyAvailabilityKnown: true,
+    authorizationPending: false,
+    availabilityMessage: ''
+  };
+  let refreshes = 0;
+  let opens = 0;
+  const controller = createHostedLobbyOpenController({
+    getSnapshot: () => state,
+    refreshStatus: async () => {
+      refreshes += 1;
+      state.hostedLobbyAvailabilityKnown = false;
+      state.availabilityMessage = 'Kunde inte uppdatera lobbyläget: fortfarande offline';
+      return null;
+    },
+    setPending: (pending) => { state.authorizationPending = pending; },
+    open: () => { opens += 1; }
+  });
+
+  state.hostedLobbyAvailabilityKnown = false;
+  state.availabilityMessage = 'Kunde inte uppdatera lobbyläget: offline';
+  assert.equal(await controller.run(), false);
+
+  assert.equal(refreshes, 1);
+  assert.equal(opens, 0);
+  assert.match(state.availabilityMessage, /fortfarande offline/);
+  assert.equal(state.hostedLobby.canCreate, true, 'the active presentation snapshot is preserved');
+  assert.equal(state.authorizationPending, false);
+});
+
+test('hosted-lobby open rechecks worker locks after an awaited refresh', async () => {
+  const gate = deferred();
+  const state = {
+    hostedLobby: null,
+    hostedLobbyAvailabilityKnown: false,
+    authorizationPending: false,
+    matched: false
+  };
+  let opens = 0;
+  const controller = createHostedLobbyOpenController({
+    getSnapshot: () => state,
+    refreshStatus: async () => {
+      const status = await gate.promise;
+      state.hostedLobby = status;
+      state.hostedLobbyAvailabilityKnown = true;
+      return status;
+    },
+    setPending: (pending) => { state.authorizationPending = pending; },
+    open: () => { opens += 1; }
+  });
+
+  const opening = controller.run();
+  assert.equal(state.authorizationPending, true);
+  state.matched = true;
+  gate.resolve({ state: 'none', canCreate: true });
+
+  assert.equal(await opening, false);
+  assert.equal(opens, 0);
+  assert.equal(state.authorizationPending, false);
+});
+
+test('hosted-lobby open is single-flight across concurrent initial clicks', async () => {
+  const gate = deferred();
+  const state = {
+    hostedLobby: null,
+    hostedLobbyAvailabilityKnown: false,
+    authorizationPending: false
+  };
+  let refreshes = 0;
+  let opens = 0;
+  const controller = createHostedLobbyOpenController({
+    getSnapshot: () => state,
+    refreshStatus: async () => {
+      refreshes += 1;
+      const status = await gate.promise;
+      state.hostedLobby = status;
+      state.hostedLobbyAvailabilityKnown = true;
+      return status;
+    },
+    setPending: (pending) => { state.authorizationPending = pending; },
+    open: () => { opens += 1; }
+  });
+
+  const first = controller.run();
+  const second = controller.run();
+  assert.equal(first, second);
+  assert.equal(refreshes, 1);
+  assert.equal(state.authorizationPending, true);
+  assert.equal(hostLobbyCreateControlDisabled({
+    hostedLobby: state.hostedLobby,
+    hostedLobbyAvailabilityKnown: state.hostedLobbyAvailabilityKnown,
+    authorizationPending: state.authorizationPending
+  }), true);
+
+  gate.resolve({ state: 'none', canCreate: true });
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+  assert.equal(opens, 1);
+  assert.equal(state.authorizationPending, false);
+
+  const later = controller.run();
+  assert.notEqual(later, first, 'the completed single-flight must be released');
+  assert.equal(await later, true);
+  assert.equal(opens, 2);
+
+  const afterImmediateSuccess = controller.run();
+  assert.notEqual(afterImmediateSuccess, later, 'an immediate authorization must also release the single-flight');
+  assert.equal(await afterImmediateSuccess, true);
+  assert.equal(opens, 3);
+});
 
 test('deadline countdown is shared by raid and player presentations', () => {
   const deadline = '2026-12-02T03:01:21.000Z';

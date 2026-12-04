@@ -1,10 +1,13 @@
-const CACHE_NAME = 'raidnow-shell-v34';
+const CACHE_NAME = 'raidnow-shell-v37';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
   '/qr.css',
   '/app.js',
+  '/pokemon-picker.js',
+  '/search-picker-integration.js',
+  '/host-picker-integration.js',
   '/profile-storage.js',
   '/selection-storage.js',
   '/ui-helpers.js',

@@ -22,6 +22,48 @@ export function createBrowserResetController({ suspend, requestReset, resume, cl
   };
 }
 
+export function hostLobbyCreateControlDisabled({
+  hostedLobby,
+  hostedLobbyAvailabilityKnown = hostedLobby != null,
+  authorizationPending = false,
+  workerLocked = false,
+  matched = false,
+  liveReadOnly = false
+}) {
+  const hostedLocked = hostedLobby != null && hostedLobby.state !== 'none';
+  return authorizationPending || workerLocked || matched || liveReadOnly || hostedLocked
+    || (hostedLobbyAvailabilityKnown && hostedLobby?.canCreate !== true);
+}
+
+export function createHostedLobbyOpenController({ getSnapshot, refreshStatus, setPending, open }) {
+  let inFlight = null;
+  return {
+    run() {
+      if (inFlight) return inFlight;
+      setPending(true);
+      const request = (async () => {
+        if (!getSnapshot().hostedLobbyAvailabilityKnown) await refreshStatus();
+        const snapshot = getSnapshot();
+        if (!snapshot.hostedLobbyAvailabilityKnown || hostLobbyCreateControlDisabled({
+          hostedLobby: snapshot.hostedLobby,
+          hostedLobbyAvailabilityKnown: snapshot.hostedLobbyAvailabilityKnown,
+          workerLocked: snapshot.workerLocked,
+          matched: snapshot.matched,
+          liveReadOnly: snapshot.liveReadOnly
+        })) return false;
+        open();
+        return true;
+      })();
+      const flight = request.finally(() => {
+        if (inFlight === flight) inFlight = null;
+        setPending(false);
+      });
+      inFlight = flight;
+      return flight;
+    }
+  };
+}
+
 export function queueSelectionFromBosses(bosses) {
   const pairs = [];
   const seen = new Set();
