@@ -1,3 +1,5 @@
+import { normalizeWaitingCount } from './selection-storage.js';
+
 const NAME_COLLATOR = new Intl.Collator(['sv', 'en'], {
   sensitivity: 'base',
   numeric: true,
@@ -9,11 +11,6 @@ const SHINY_ICON_URL = 'https://pokemongo-get.com/wp-content/uploads/2019/02/shi
 
 function pokemonRankLabel(rank) {
   return ({ '4': 'Mega', '10': 'Dynamax', '11': 'Gigantamax' })[String(rank)] || `Tier ${rank || '?'}`;
-}
-
-function normalizeWaitingCount(value) {
-  const count = Number(value);
-  return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
 }
 
 function pokemonOptionDescription(boss, waitingCount) {
@@ -30,6 +27,7 @@ function createPokemonOption(document, boss, { selected, disabled, onActivate })
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `pokemon-picker-option raid-card boss-card${selected ? ' selected' : ''}`;
+  button.setAttribute('data-boss-id', boss.id);
   button.setAttribute('aria-pressed', String(selected));
   button.disabled = disabled;
 
@@ -150,7 +148,7 @@ export function sortPokemonBosses(catalog = [], sort = 'popularity') {
   const indexed = catalog.map((boss, index) => ({ boss, index }));
   if (sort === 'popularity') {
     indexed.sort((left, right) =>
-      (Number(right.boss.waitingCount) || 0) - (Number(left.boss.waitingCount) || 0) ||
+      normalizeWaitingCount(right.boss.waitingCount) - normalizeWaitingCount(left.boss.waitingCount) ||
       left.index - right.index
     );
   } else if (sort === 'name-asc' || sort === 'name-desc') {
@@ -201,7 +199,8 @@ export function createPokemonPicker({
   filters = {},
   sort = 'popularity',
   disabled: initiallyDisabled = false,
-  onSelectionChange = () => {}
+  onSelectionChange = () => {},
+  onOptionActivate = () => {}
 } = {}) {
   let currentCatalog = [...catalog];
   const normalizeSelection = (ids) => {
@@ -213,7 +212,29 @@ export function createPokemonPicker({
   let currentSort = sort;
   let disabled = Boolean(initiallyDisabled);
 
-  function render(focusId) {
+  const sameValues = (left, right) => left.length === right.length && left.every((value, index) => value === right[index]);
+  const sameFilters = (left, right) => {
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    return [...keys].every((key) => left[key] === right[key]);
+  };
+
+  function focusedOptionId() {
+    const active = document.activeElement;
+    return active && root.contains(active) && active.classList?.contains('pokemon-picker-option')
+      ? active.getAttribute('data-boss-id')
+      : null;
+  }
+
+  function focusOption(id) {
+    if (id === null || id === undefined) return false;
+    const option = [...root.querySelectorAll('button.pokemon-picker-option')]
+      .find((button) => button.getAttribute('data-boss-id') === id);
+    if (!option || option.disabled || option.hidden) return false;
+    option.focus();
+    return document.activeElement === option;
+  }
+
+  function render(focusId = focusedOptionId()) {
     const visibleBosses = sortPokemonBosses(
       filterPokemonBosses(currentCatalog, currentFilters),
       currentSort
@@ -235,39 +256,49 @@ export function createPokemonPicker({
           selected = togglePokemonSelection(selected, boss.id, selectionMode);
           render(boss.id);
           onSelectionChange([...selected]);
+          onOptionActivate(boss.id, [...selected]);
         }
       });
     });
     root.replaceChildren(...buttons);
-    const focusIndex = visibleBosses.findIndex((boss) => boss.id === focusId);
-    if (focusIndex >= 0) buttons[focusIndex].focus();
+    focusOption(focusId);
   }
 
   render();
   return {
     render,
+    focusOption,
     getSelectedIds: () => [...selected],
     setCatalog(nextCatalog = []) {
-      currentCatalog = [...nextCatalog];
+      const catalog = [...nextCatalog];
+      if (sameValues(currentCatalog, catalog)) return [...selected];
+      currentCatalog = catalog;
       selected = normalizeSelection(selected);
       render();
       return [...selected];
     },
     setSelectedIds(nextSelectedIds = []) {
-      selected = normalizeSelection(nextSelectedIds);
+      const nextSelected = normalizeSelection(nextSelectedIds);
+      if (sameValues(selected, nextSelected)) return [...selected];
+      selected = nextSelected;
       render();
       return [...selected];
     },
     setFilters(nextFilters = {}) {
-      currentFilters = { ...currentFilters, ...nextFilters };
+      const filters = { ...currentFilters, ...nextFilters };
+      if (sameFilters(currentFilters, filters)) return;
+      currentFilters = filters;
       render();
     },
     setSort(nextSort) {
+      if (currentSort === nextSort) return;
       currentSort = nextSort;
       render();
     },
     setDisabled(value) {
-      disabled = Boolean(value);
+      const nextDisabled = Boolean(value);
+      if (nextDisabled === disabled) return;
+      disabled = nextDisabled;
       render();
     }
   };

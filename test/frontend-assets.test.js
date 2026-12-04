@@ -181,22 +181,25 @@ test('hosted and joined lobby views use one shared player-card renderer', async 
   assert.doesNotMatch(hosted, /document\.createElement\('article'\); row\.className = 'host-player-row'/);
 });
 
-test('raid search cards visibly identify Shadow Pokemon', async () => {
-  const [source, css, icon] = await Promise.all([asset('app.js'), asset('styles.css'), asset('icons/shadow.svg')]);
-  assert.match(source, /appendShadowBadge\(top, boss\)/);
-  assert.match(source, /badge\.src = 'https:\/\/media\.pokemongo-get\.com\/wp-content\/themes\/simplicity2-child\/enraidimg\/ic_shadow_2\.png'/);
-  assert.match(source, /badge\.addEventListener\('error',[\s\S]*?badge\.src = '\/icons\/shadow\.svg'/);
-  assert.match(source, /badge\.alt = 'Shadow'/);
-  assert.doesNotMatch(source, /badge\.textContent = 'Shadow'/);
+test('shared picker raid cards visibly identify Shadow Pokemon', async () => {
+  const [source, css, icon] = await Promise.all([asset('pokemon-picker.js'), asset('styles.css'), asset('icons/shadow.svg')]);
+  assert.match(source, /if \(boss\.shadow === true\)/);
+  assert.match(source, /shadow\.src = SHADOW_ICON_URL/);
+  assert.match(source, /shadow\.addEventListener\('error',[\s\S]*?shadow\.src = '\/icons\/shadow\.svg'/);
+  assert.match(source, /shadow\.alt = ''/);
+  assert.match(source, /parts\.push\('Shadow'\)/);
+  assert.doesNotMatch(source, /shadow\.textContent = 'Shadow'/);
   assert.match(css, /\.shadow-icon\{/);
   assert.match(icon, /<svg/);
 });
 
 test('service worker caches only an explicit shell and bypasses APIs, SSE, mutations, and external images', async () => {
   const source = await asset('service-worker.js');
-  assert.match(source, /raidnow-shell-v35/);
-  assert.doesNotMatch(source, /raidnow-shell-v34/);
+  assert.match(source, /raidnow-shell-v36/);
+  assert.doesNotMatch(source, /raidnow-shell-v35/);
   assert.match(source, /const SHELL_ASSETS = \[/);
+  assert.match(source, /'\/pokemon-picker\.js'/);
+  assert.match(source, /'\/search-picker-integration\.js'/);
   assert.match(source, /'\/utc-instant\.js'/);
   assert.match(source, /'\/hosted-friend-storage\.js'/);
   assert.match(source, /'\/icons\/shadow\.svg'/);
@@ -266,31 +269,32 @@ test('profile dialog lazily exposes history and blocked trainers', async () => {
   assert.match(css, /blocked-trainer-card strong\{min-width:0;overflow-wrap:anywhere\}/);
 });
 
-test('boss cards are compact, omit Japanese labels, and use a local Dynamax icon', async () => {
-  const [source, css, icon] = await Promise.all([
+test('shared picker boss cards are compact, omit Japanese labels, and use a local Dynamax icon', async () => {
+  const [appSource, pickerSource, css, icon] = await Promise.all([
     asset('app.js'),
+    asset('pokemon-picker.js'),
     asset('styles.css'),
     asset('icons/dynamax.svg')
   ]);
-  assert.match(source, /popularBosses\(state\.catalog, 5\)/);
-  assert.match(source, /waitingCount/);
-  assert.match(source, /\/icons\/dynamax\.svg/);
-  assert.doesNotMatch(source, /description\.textContent = \(boss\.pokemon/);
+  assert.match(appSource, /popularBosses\(state\.catalog, 5\)/);
+  assert.match(pickerSource, /waitingCount/);
+  assert.match(pickerSource, /\/icons\/dynamax\.svg/);
+  assert.doesNotMatch(pickerSource, /description\.textContent = \(boss\.pokemon/);
   assert.match(css, /grid-template-columns:repeat\(auto-fill,minmax\(150px,1fr\)\)/);
   assert.match(icon, /<svg/);
 });
 
-test('boss cards show shiny eligibility and available hundo CP values', async () => {
+test('shared picker boss cards show shiny eligibility and available hundo CP values', async () => {
   const [source, css] = await Promise.all([
-    asset('app.js'),
+    asset('pokemon-picker.js'),
     asset('styles.css')
   ]);
   assert.match(source, /boss\.shinyAvailable/);
   assert.match(source, /boss\.maxCP20/);
   assert.match(source, /boss\.maxCP25/);
   assert.match(source, /shiny-badge/);
-  assert.match(source, /shiny\.src = 'https:\/\/pokemongo-get\.com\/wp-content\/uploads\/2019\/02\/shiny_icon\.png'/);
-  assert.match(source, /shiny\.alt = 'Shiny tillgänglig'/);
+  assert.match(source, /shiny\.src = SHINY_ICON_URL/);
+  assert.match(source, /shiny\.alt = ''/);
   assert.match(source, /shiny\.title = 'Shiny tillgänglig'/);
   assert.match(source, /shiny\.addEventListener\('error',[\s\S]*?shiny\.hidden = true/);
   assert.match(source, /boss-cp/);
@@ -328,7 +332,10 @@ test('browser app loads the full catalog and owns selection/reset lifecycle loca
   assert.match(source, /\/api\/raids\?rank=0/);
   assert.match(source, /reconcileSelection/);
   assert.match(source, /catalogForWorkerView/);
-  assert.match(source, /active:\s*Boolean\(activeServerSelection\(\)\)/);
+  assert.match(source, /const active = Boolean\(activeServerSelection\(\)\)/);
+  assert.match(source, /createPokemonPicker/);
+  assert.match(source, /searchPokemonPicker\.setCatalog\(searchCatalog\)/);
+  assert.match(source, /const reconciledIds = searchPokemonPicker\.setSelectedIds\(selectedIds\)/);
   assert.match(source, /nextStaleWarningCount/);
   assert.match(source, /staleWarningCount:\s*0/);
   assert.match(source, /loadRaids\(\{ dismissStaleWarning: true \}\)/);
@@ -443,21 +450,22 @@ test('the vendored QR browser module is served with a JavaScript MIME type', asy
   assert.match(serverSource, /'\.mjs':\s*'text\/javascript; charset=utf-8'/);
 });
 
-test('320px cascade keeps the toolbar within the viewport and trainer identity visible', async () => {
+test('320px cascade keeps picker controls within the viewport and trainer identity visible', async () => {
   const css = await asset('styles.css');
   const tabletRule = css.lastIndexOf('@media(max-width:800px)');
-  const mobileRule = css.lastIndexOf('@media(max-width:520px)');
+  const mobileRule = css.lastIndexOf('@media(max-width:390px)');
 
-  assert.ok(tabletRule >= 0, 'expected a <=800px toolbar rule');
-  assert.ok(mobileRule > tabletRule, 'the final <=520px rule must follow the final <=800px rule');
+  assert.ok(tabletRule >= 0, 'expected a <=800px picker rule');
+  assert.ok(mobileRule > tabletRule, 'the final <=390px rule must follow the final <=800px rule');
 
   const mobileCss = css.slice(mobileRule);
-  assert.match(mobileCss, /\.toolbar\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
-  assert.match(mobileCss, /\.toolbar>\*\{[^}]*min-width:0/);
-  assert.match(mobileCss, /\.toolbar input\[type=search\],#rankFilter\{[^}]*width:100%[^}]*grid-column:1\/-1/);
-  assert.match(mobileCss, /\.header-actions\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
-  assert.match(mobileCss, /\.header-actions \.icon-text-button\{[^}]*min-width:0[^}]*overflow:hidden/);
-  assert.match(mobileCss, /\.trainer-name\{[^}]*display:inline-block[^}]*min-width:12px[^}]*max-width:/);
-  assert.doesNotMatch(mobileCss, /\.trainer-name\{[^}]*display:none/);
+  assert.match(mobileCss, /\.search-dialog \.toolbar\{[^}]*grid-template-columns:1fr/);
+  assert.match(mobileCss, /\.search-dialog \.toolbar input\[type=search\]\{[^}]*grid-column:auto/);
+  assert.match(mobileCss, /\.search-dialog \.quick-actions\{[^}]*flex-direction:column/);
+  assert.match(mobileCss, /\.search-dialog \.quick-actions button\{[^}]*width:100%/);
+  assert.match(css, /\.header-actions\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(css, /\.header-actions \.icon-text-button\{[^}]*min-width:0[^}]*overflow:hidden/);
+  assert.match(css, /\.trainer-name\{[^}]*display:inline-block[^}]*min-width:12px[^}]*max-width:/);
+  assert.doesNotMatch(css, /\.trainer-name\{[^}]*display:none/);
   assert.match(css, /\.trainer-code\{[^}]*user-select:text/);
 });

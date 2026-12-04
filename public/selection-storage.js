@@ -11,6 +11,11 @@ function normalizeInteger(value, allowed, fallback = 0) {
   return Number.isInteger(number) && allowed(number) ? number : fallback;
 }
 
+export function normalizeWaitingCount(value) {
+  if (typeof value !== 'number') return 0;
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
 function normalizeSelection(value) {
   if (!value || value.version !== VERSION || !Array.isArray(value.bossIds) || !value.bossIds.every(exactBossId)) return null;
   return {
@@ -63,41 +68,63 @@ export function catalogForWorkerView(catalog = [], selectedIds = new Set(), { ac
 export function popularBosses(catalog = [], limit = 5) {
   return catalog
     .map((boss, index) => ({ boss, index }))
-    .sort((left, right) => Number(right.boss.waitingCount || 0) - Number(left.boss.waitingCount || 0) || left.index - right.index)
+    .sort((left, right) => normalizeWaitingCount(right.boss.waitingCount) - normalizeWaitingCount(left.boss.waitingCount) || left.index - right.index)
     .slice(0, Math.max(0, limit))
     .map(({ boss }) => boss);
 }
 
 export function reconcileSelection(catalog = [], localSelection = null, serverSelection = null) {
   if (serverSelection && Array.isArray(serverSelection.ranks) && Array.isArray(serverSelection.pokemon)) {
-    const pairs = serverSelection.pokemon.map((pokemon, index) => ({
-      rank: String(serverSelection.ranks[index] ?? ''),
-      pokemon: String(pokemon)
-    }));
-    const pairKeys = new Set(pairs.map(({ rank, pokemon }) => `${rank}\u0000${pokemon}`));
-    const selected = catalog.filter((boss) => (boss.pokemon || []).some((pokemon) =>
-      pairKeys.has(`${String(boss.rank)}\u0000${String(pokemon)}`)
-    ));
-    const matchedPairKeys = new Set(selected.flatMap((boss) => (boss.pokemon || []).map((pokemon) =>
-      `${String(boss.rank)}\u0000${String(pokemon)}`
-    )));
+    const bossByPair = new Map();
+    for (const boss of catalog) {
+      for (const pokemon of boss.pokemon || []) {
+        bossByPair.set(`${String(boss.rank)}\u0000${String(pokemon)}`, boss);
+      }
+    }
+
+    const selected = [];
+    const missingServerPokemon = [];
+    const serverSelectionLabels = [];
+    const seenPairs = new Set();
+    const seenBossIds = new Set();
+    for (let index = 0; index < serverSelection.pokemon.length; index += 1) {
+      const pokemon = String(serverSelection.pokemon[index]);
+      const pairKey = `${String(serverSelection.ranks[index] ?? '')}\u0000${pokemon}`;
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+      const boss = bossByPair.get(pairKey);
+      if (!boss) {
+        missingServerPokemon.push(pokemon);
+        serverSelectionLabels.push(pokemon);
+      } else if (!seenBossIds.has(boss.id)) {
+        seenBossIds.add(boss.id);
+        selected.push(boss);
+        serverSelectionLabels.push(boss.displayName);
+      }
+    }
     return {
       source: 'server',
       selected,
       staleIds: [],
-      missingServerPokemon: [...new Set(pairs
-        .filter(({ rank, pokemon }) => !matchedPairKeys.has(`${rank}\u0000${pokemon}`))
-        .map(({ pokemon }) => pokemon))].sort((a, b) => a.localeCompare(b))
+      missingServerPokemon,
+      serverSelectionLabels
     };
   }
 
-  const ids = new Set(localSelection?.bossIds || []);
-  const catalogIds = new Set(catalog.map((boss) => boss.id));
+  const bossById = new Map(catalog.map((boss) => [boss.id, boss]));
+  const selected = [];
+  const staleIds = [];
+  for (const id of new Set(localSelection?.bossIds || [])) {
+    const boss = bossById.get(id);
+    if (boss) selected.push(boss);
+    else staleIds.push(id);
+  }
   return {
     source: 'local',
-    selected: catalog.filter((boss) => ids.has(boss.id)),
-    staleIds: [...ids].filter((id) => !catalogIds.has(id)).sort((a, b) => a.localeCompare(b)),
-    missingServerPokemon: []
+    selected,
+    staleIds,
+    missingServerPokemon: [],
+    serverSelectionLabels: []
   };
 }
 

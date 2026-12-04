@@ -177,6 +177,22 @@ test('single picker is independent and native Enter or Space activation changes 
   assert.equal(firstButtons[0].listeners.has('keydown'), false);
 });
 
+test('option activation reports the exact clicked ID after native selection handling', () => {
+  const document = createFakeDocument();
+  const root = document.createElement('div');
+  const activations = [];
+  createPokemonPicker({
+    root,
+    document,
+    catalog,
+    selectedIds: [catalog[0].id],
+    onOptionActivate: (id, selectedIds) => activations.push([id, selectedIds])
+  });
+
+  root.querySelectorAll('button.pokemon-picker-option')[1].click();
+  assert.deepEqual(activations, [[catalog[1].id, [catalog[0].id, catalog[1].id]]]);
+});
+
 test('native click, Enter and Space activation preserve focus on the replacement option', () => {
   for (const key of [null, 'Enter', ' ']) {
     const document = createFakeDocument();
@@ -221,6 +237,73 @@ test('disabled picker uses native disabled buttons and cannot change selection',
   button.press('Enter');
   assert.deepEqual(changes, []);
   assert.deepEqual(picker.getSelectedIds(), [catalog[0].id]);
+});
+
+test('setting the existing disabled state does not replace focused options', () => {
+  const document = createFakeDocument();
+  const root = document.createElement('div');
+  const picker = createPokemonPicker({ root, document, catalog });
+  const button = root.querySelectorAll('button.pokemon-picker-option')[1];
+  button.focus();
+
+  picker.setDisabled(false);
+
+  assert.equal(root.querySelectorAll('button.pokemon-picker-option')[1], button);
+  assert.equal(document.activeElement, button);
+});
+
+test('unchanged controller setters preserve the exact focused option node', () => {
+  const document = createFakeDocument();
+  const root = document.createElement('div');
+  const picker = createPokemonPicker({
+    root,
+    document,
+    catalog,
+    selectedIds: [catalog[0].id],
+    filters: { query: '', rank: '0' },
+    sort: 'popularity'
+  });
+  const button = root.querySelectorAll('button.pokemon-picker-option')[1];
+  button.focus();
+
+  assert.deepEqual(picker.setCatalog([...catalog]), [catalog[0].id]);
+  assert.deepEqual(picker.setSelectedIds([catalog[0].id]), [catalog[0].id]);
+  picker.setFilters({ query: '', rank: '0' });
+  picker.setSort('popularity');
+  picker.setDisabled(false);
+
+  assert.equal(root.querySelectorAll('button.pokemon-picker-option')[1], button);
+  assert.equal(document.activeElement, button);
+});
+
+test('changed catalog rerender restores focus to the enabled visible option with the same exact ID', () => {
+  const document = createFakeDocument();
+  const root = document.createElement('div');
+  const picker = createPokemonPicker({ root, document, catalog, sort: 'name-asc' });
+  const original = root.querySelectorAll('button.pokemon-picker-option')[1];
+  const focusedId = original.getAttribute('data-boss-id');
+  original.focus();
+
+  picker.setCatalog([catalog[2], catalog[0], { ...catalog[1], waitingCount: 12 }]);
+
+  const replacement = document.activeElement;
+  assert.notEqual(replacement, original);
+  assert.equal(replacement.getAttribute('data-boss-id'), focusedId);
+  assert.equal(root.contains(replacement), true);
+  assert.equal(replacement.disabled, false);
+});
+
+test('focusOption focuses a current enabled visible exact ID and reports missing or hidden IDs', () => {
+  const document = createFakeDocument();
+  const root = document.createElement('div');
+  const picker = createPokemonPicker({ root, document, catalog });
+
+  assert.equal(picker.focusOption(catalog[1].id), true);
+  assert.equal(document.activeElement.getAttribute('data-boss-id'), catalog[1].id);
+  assert.equal(picker.focusOption('missing\u0000boss'), false);
+
+  picker.setFilters({ query: 'Zacian' });
+  assert.equal(picker.focusOption(catalog[1].id), false);
 });
 
 test('controller updates catalog, selection, filters and sort without replacing the picker instance', () => {
@@ -331,7 +414,7 @@ test('waiting counts render and announce only normalized nonnegative integers', 
     ['Infinity', Number.POSITIVE_INFINITY, 0],
     ['negative', -3, 0],
     ['fractional number', 2.9, 2],
-    ['fractional string', '4.8', 4]
+    ['fractional string', '4.8', 0]
   ];
 
   for (const [label, waitingCount, expected] of cases) {
@@ -373,6 +456,24 @@ test('sorts popularity descending with stable original-order ties without mutati
 
   assert.deepEqual(sorted.map((boss) => boss.id), ['5\u0000ザシアン', '3\u0000ピカチュウ', '1\u0000MrMime']);
   assert.deepEqual(source.map((boss) => boss.id), ['3\u0000ピカチュウ', '1\u0000MrMime', '5\u0000ザシアン']);
+});
+
+test('popularity sorting uses the displayed normalized waiting count with stable ties', () => {
+  const bosses = [
+    { id: 'fraction-early', waitingCount: 2.1 },
+    { id: 'absent' },
+    { id: 'infinity', waitingCount: Number.POSITIVE_INFINITY },
+    { id: 'nan', waitingCount: Number.NaN },
+    { id: 'malformed', waitingCount: 'many' },
+    { id: 'negative', waitingCount: -3 },
+    { id: 'fraction-late', waitingCount: 2.9 },
+    { id: 'integer', waitingCount: 2 }
+  ];
+
+  assert.deepEqual(sortPokemonBosses(bosses, 'popularity').map((boss) => boss.id), [
+    'fraction-early', 'fraction-late', 'integer',
+    'absent', 'infinity', 'nan', 'malformed', 'negative'
+  ]);
 });
 
 test('sorts display names A–Z and Z–A with Swedish collation and stable ties', () => {

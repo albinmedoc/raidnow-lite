@@ -79,7 +79,8 @@ test('home action buttons open the existing host path and search dialog shell', 
 
   const hostHandler = source.slice(source.indexOf("$('#openHostLobby').addEventListener"), source.indexOf("$('#openSearchLobby').addEventListener"));
   assert.match(hostHandler, /addEventListener\('click', \(\) => hostedLobbyOpen\.run\(\)\)/);
-  assert.match(source, /\$\('#openSearchLobby'\)\.addEventListener\('click',[\s\S]*?\$\('#searchDialog'\)\.showModal\(\)/);
+  assert.match(source, /function openSearchDialog\([^)]*\)[\s\S]*?renderRaids\(\)[\s\S]*?\$\('#searchDialog'\)\.open[\s\S]*?\$\('#searchDialog'\)\.showModal\(\)/);
+  assert.match(source, /\$\('#openSearchLobby'\)\.addEventListener\('click', openSearchDialog\)/);
   assert.equal((source.match(/\$\('#openHostLobby'\)\.addEventListener\('click'/g) || []).length, 1);
   assert.equal((source.match(/\$\('#openSearchLobby'\)\.addEventListener\('click'/g) || []).length, 1);
 

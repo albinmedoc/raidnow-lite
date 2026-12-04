@@ -44,6 +44,7 @@
         <button id="stopSearch" class="danger">Stoppa sökning</button>
       </div>
     </section>
+    <p id="activeSearchSelection" class="selection-detail hidden" aria-live="polite"></p>
 
     <section id="matchedPanel" class="active-raid-panel hidden" aria-live="assertive">
       <div class="active-raid-heading">
@@ -127,11 +128,12 @@
 
   <dialog id="searchDialog" class="modal search-dialog" aria-labelledby="searchDialogTitle">
     <div class="search-dialog-card">
-      <form method="dialog" class="modal-header"><div><p class="eyebrow">KOMBINERAD SÖKNING</p><h2 id="searchDialogTitle">Vilken Pokémon vill du raida?</h2></div><button class="modal-close secondary" value="cancel" aria-label="Stäng">Stäng</button></form>
+      <form method="dialog" class="modal-header"><div><p class="eyebrow">KOMBINERAD SÖKNING</p><h2 id="searchDialogTitle">Vilken Pokémon vill du raida?</h2></div><button id="closeSearchDialog" class="modal-close secondary" value="cancel" aria-label="Stäng">Stäng</button></form>
       <p id="raidUpdated" class="muted">Hämtar raider…</p>
       <div class="toolbar">
         <input id="bossSearch" type="search" maxlength="100" placeholder="Sök Pokémon" aria-label="Sök Pokémon efter engelskt namn eller upstream-ID">
         <select id="rankFilter" aria-label="Filtrera raidnivå"><option value="0">Alla nivåer</option><option value="5">Tier 5</option><option value="4">Mega</option><option value="3">Tier 3</option><option value="1">Tier 1</option><option value="10">Dynamax</option><option value="11">Gigantamax</option></select>
+        <select id="bossSort" aria-label="Sortera Pokémon"><option value="popularity">Popularitet</option><option value="name-asc">Namn A–Ö</option><option value="name-desc">Namn Ö–A</option><option value="rank">Raidnivå</option></select>
         <button id="filterButton" class="secondary" type="button">Filter</button>
         <button id="refreshRaids" class="secondary" type="button">Uppdatera</button>
       </div>
@@ -206,7 +208,7 @@
   </dialog>
 
   <dialog id="profileDialog" class="modal">
-    <form method="dialog" class="modal-header"><div><p class="eyebrow">PROFIL</p><h2>Din trainer-profil</h2></div><button class="modal-close secondary" value="cancel" aria-label="Stäng">Stäng</button></form>
+    <form method="dialog" class="modal-header"><div><p class="eyebrow">PROFIL</p><h2>Din trainer-profil</h2></div><button id="closeProfileDialog" class="modal-close secondary" value="cancel" aria-label="Stäng">Stäng</button></form>
     <p class="muted">Behövs först när du startar en sökning.</p>
     <form id="profileForm" class="form-grid">
       <label>Trainer name<input name="trainerName" autocomplete="off" maxlength="30" placeholder="Albin123" required></label>
